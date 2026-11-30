@@ -16,6 +16,7 @@ default rel
 %include "os_constants.inc"
 
 extern g_ctx
+extern diagnostics_mem
 extern g_mb_magic
 extern g_mb_info
 extern g_has_avx2_fma
@@ -265,6 +266,15 @@ kernel_main:
     jmp     .tt_lp
 
 .chk_cmd:
+    ; 拡張版：メモリ診断（推論履歴は変更しない）
+    mov     rdi, r12
+    lea     rsi, [rel cmd_mem]
+    call    str_eq
+    test    eax, eax
+    jz      .chk_original_cmd
+    call    diagnostics_mem
+    jmp     .repl_loop
+.chk_original_cmd:
     ; /halt, /quit, exit
     mov     rdi, r12
     lea     rsi, [rel cmd_halt]
@@ -1291,7 +1301,7 @@ d_1e6:          dq 1000000.0
 d_1e9:          dq 1000000000.0
 
 ban_line:       db "==============================================================================", 10, 0
-ban_title:      db "  asm-llm OS v2.0 | Bare-Metal Qwen3-0.6B in 100% Pure x86-64 Assembly", 10, 0
+ban_title:      db "  asm-llm OS Extended v0.1.0 | Bare-Metal x86-64 Assembly", 10, 0
 ban_cpu:        db "  CPU   : ", 0
 ban_avx_tsc:    db " (AVX2+FMA, ", 0
 ban_mhz_nl:     db " MHz)", 10, 0
@@ -1301,12 +1311,12 @@ ban_ram:        db "  RAM   : ", 0
 ban_ram_mid:    db " MiB | Arena: ", 0
 ban_boot_lbl:   db " MiB | Boot: ", 0
 ban_model:      db "  Model : ", 0
-ban_qwen:       db "Qwen3-0.6B Q8_0 (", 0
+ban_qwen:       db "Qwen3 Q8_0 (", 0
 ban_mod_at:     db " MiB @ 0x", 0
-ban_mod_ctx:    db ", 28L, ctx=", 0
+ban_mod_ctx:    db ", ctx=", 0
 
 msg_prompt_lbl: db "Prompt: ", 0
-msg_repl_help:  db "Interactive Bare-Metal Chat (/clear, /think, /nothink, /bench, /halt, /help)", 10, 0
+msg_repl_help:  db "Interactive Bare-Metal Chat (/clear, /think, /nothink, /bench, /mem, /halt, /help)", 10, 0
 msg_repl_prompt: db 10, "asm-llm> ", 0
 msg_chat_cleared: db "[chat] history cleared (ctx=0/", 0
 msg_ctx_full:   db "[chat] context full, resetting KV-cache", 10, 0
@@ -1343,6 +1353,7 @@ cmd_reset:      db "/reset", 0
 cmd_think:      db "/think", 0
 cmd_nothink:    db "/nothink", 0
 cmd_bench:      db "/bench", 0
+cmd_mem:        db "/mem", 0
 cmd_help:       db "/help", 0
 
 key_prompt:       db "prompt", 0
