@@ -142,7 +142,7 @@ diagnostics_mem:
     pop r12
     pop rbx
     ret
-; 上位RAMの先頭8バイトを試験。Heapはまだ4GiB未満のみ。
+; 上位RAMの先頭8バイトを試験。Heap全体との重複時は試験しない。
 ; 有効なMultibootマップと重複予約なしを確認し、元の値を復元する。
 diagnostics_memtest:
     push rbx
@@ -161,6 +161,13 @@ diagnostics_memtest:
     ja .skip
     ; 固定試験点4GiB。範囲外のVMでは実行しない。
     mov r14, rax
+    ; 割当済み・未割当を問わずHeap全体を保護する。
+    lea r8, [r14+8]
+    cmp r8, [rel g_heap_base]
+    jbe .heap_safe
+    cmp r14, [rel g_heap_end]
+    jb .skip_heap
+.heap_safe:
     xor r15d, r15d
 .scan:
     cmp r12, r13
@@ -244,6 +251,9 @@ diagnostics_memtest:
 .fail:
     TEXT test_fail
     jmp .done
+.skip_heap:
+    TEXT test_skip_heap
+    jmp .done
 .skip:
     TEXT test_skip
 .done:
@@ -269,7 +279,7 @@ available: db 32, 65, 118, 97, 105, 108, 97, 98, 108, 101, 10, 0
 reserved: db 32, 78, 111, 116, 32, 97, 118, 97, 105, 108, 97, 98, 108, 101, 10, 0
 no_map: db 77, 101, 109, 111, 114, 121, 32, 109, 97, 112, 32, 117, 110, 97, 118, 97, 105, 108, 97, 98, 108, 101, 10, 0
 bad_map: db 73, 110, 118, 97, 108, 105, 100, 32, 109, 101, 109, 111, 114, 121, 32, 109, 97, 112, 32, 101, 110, 116, 114, 121, 59, 32, 115, 116, 111, 112, 112, 101, 100, 10, 0
-heap_title: db 10, 91, 32, 72, 101, 97, 112, 32, 47, 32, 82, 65, 77, 32, 93, 10, 65, 108, 108, 111, 99, 97, 116, 111, 114, 32, 97, 100, 100, 114, 101, 115, 115, 32, 99, 101, 105, 108, 105, 110, 103, 58, 32, 48, 120, 70, 48, 48, 48, 48, 48, 48, 48, 10, 0
+heap_title: db 10, "[ Heap / RAM ]", 10, "Allocator: largest region below 0xF0000000 or 4-16 GiB", 10, 0
 ram_lbl: db 82, 101, 112, 111, 114, 116, 101, 100, 32, 117, 115, 97, 98, 108, 101, 32, 82, 65, 77, 32, 40, 77, 105, 66, 44, 32, 114, 111, 117, 110, 100, 101, 100, 41, 58, 32, 0
 heap_base: db 72, 101, 97, 112, 32, 98, 97, 115, 101, 58, 32, 48, 120, 0
 heap_cur: db 72, 101, 97, 112, 32, 99, 117, 114, 114, 101, 110, 116, 58, 32, 48, 120, 0
@@ -290,3 +300,5 @@ kv_size: db 75, 43, 86, 32, 99, 97, 99, 104, 101, 32, 98, 121, 116, 101, 115, 58
 test_pass: db "[memtest] PASS: 0x100000000, two patterns, original restored", 10, 0
 test_fail: db "[memtest] FAIL: read/write or restore mismatch", 10, 0
 test_skip: db "[memtest] SKIP: address not verified as available and mapped", 10, 0
+
+test_skip_heap: db "[memtest] SKIP: test address overlaps heap", 10, 0

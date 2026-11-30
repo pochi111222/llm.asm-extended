@@ -42,8 +42,7 @@ global g_arena_used_mb
 
 ; ----------------------------------------------------------------------------
 ; int64 mem_init(const void *mbi in rdi, uint64 mod_start in rsi, uint64 mod_end in rdx)
-; Finds the largest usable RAM region below 0xF0000000 (3.75 GiB, strictly
-; inside our 4 GiB identity map and below Local APIC MMIO) that does NOT
+; Finds the largest usable RAM region in low RAM or [4 GiB, 16 GiB) that does NOT
 ; overlap [0, kernel_end) or [mod_start, mod_end).
 ; Returns 0 on success, -1 if no usable heap found.
 ; ----------------------------------------------------------------------------
@@ -96,6 +95,16 @@ mem_init:
     ;   [rbx + 4]  = uint64 base_addr
     ;   [rbx + 12] = uint64 length
     ;   [rbx + 20] = uint32 type (1 = usable RAM)
+    mov     rax, rbp
+    sub     rax, rbx
+    cmp     rax, 24
+    jb      .err
+    mov     ecx, [rbx]
+    cmp     ecx, 20
+    jb      .err
+    add     rcx, 4
+    cmp     rcx, rax
+    ja      .err
     mov     eax, [rbx + 20]
     cmp     eax, 1
     jne     .mmap_next
@@ -103,9 +112,22 @@ mem_init:
     mov     r8,  [rbx + 4]              ; region start
     mov     r9,  [rbx + 12]             ; region length
     add     [rel total_ram_bytes], r9
-    lea     r9,  [r8 + r9]              ; region end = start + length
+    add     r9, r8                     ; region end = start + length
+    jc      .err
 
-    ; Clamp to [min_floor, 0xF0000000)
+    ; 上位RAM候補は4GiB以上、16GiB未満に限定する。
+    ; 4GiBを跨ぐエントリでは上位側だけを候補とする。
+    mov     rax, 0x100000000
+    cmp     r9, rax
+    jbe     .low_region
+    cmp     r8, rax
+    cmovb   r8, rax
+    mov     rax, 0x400000000
+    cmp     r9, rax
+    cmova   r9, rax
+    jmp     .e_ok
+.low_region:
+    ; 下位RAMは従来のMMIO回避上限を維持する。
     cmp     r8, r14
     jae     .s_ok
     mov     r8, r14
@@ -247,9 +269,12 @@ sys_mmap_anon:
 
     mov     rcx, rdi
     add     rcx, 63
+    jc      .oom
     and     rcx, -64                    ; aligned size (multiple of 64 bytes)
 
-    lea     rdx, [rax + rcx]
+    mov     rdx, rax
+    add     rdx, rcx
+    jc      .oom
     cmp     rdx, [rel g_heap_end]
     ja      .oom
 
