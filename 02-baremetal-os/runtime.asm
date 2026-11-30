@@ -4,7 +4,7 @@
 ; Drop-in bare-metal replacement for src/syscalls.asm:
 ;   - sys_write_all -> unified COM1 + VGA console output
 ;   - sys_mmap_anon -> 64-byte-aligned AVX2-zeroed bump allocator over the
-;                      largest free physical RAM region from Multiboot mmap
+;                      eligible physical RAM regions from Multiboot mmap
 ;   - sys_clock_ns  -> PIT-calibrated RDTSC nanosecond timer
 ;   - String & number formatting/parsing utilities (identical ABI to Phase 1)
 ; ============================================================================
@@ -42,269 +42,298 @@ global g_arena_used_mb
 
 ; ----------------------------------------------------------------------------
 ; int64 mem_init(const void *mbi in rdi, uint64 mod_start in rsi, uint64 mod_end in rdx)
-; Finds the largest usable RAM region in low RAM or [4 GiB, 16 GiB) that does NOT
+; Collects usable RAM regions in low RAM or [4 GiB, 16 GiB) that do NOT
 ; overlap [0, kernel_end) or [mod_start, mod_end).
 ; Returns 0 on success, -1 if no usable heap found.
 ; ----------------------------------------------------------------------------
 mem_init:
-    push    rbx
-    push    rbp
-    push    r12
-    push    r13
-    push    r14
-    push    r15
-
-    ; Align mod_start down to 4 KiB, mod_end up to 4 KiB
-    and     rsi, -4096
-    add     rdx, 4095
-    and     rdx, -4096
-    mov     r12, rsi                    ; mod_start_aligned
-    mov     r13, rdx                    ; mod_end_aligned
-
-    ; Minimum heap floor = max(0x00200000, align_up(_kernel_end, 4096))
-    lea     rax, [rel _kernel_end]
-    add     rax, 4095
-    and     rax, -4096
-    cmp     rax, 0x00200000
-    jae     .floor_ok
-    mov     rax, 0x00200000
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rsi
+    and r12, -4096
+    lea r13, [rdx+4095]
+    and r13, -4096
+    lea r14, [rel _kernel_end]
+    add r14, 4095
+    and r14, -4096
+    cmp r14, 0x200000
+    jae .floor_ok
+    mov r14, 0x200000
 .floor_ok:
-    mov     r14, rax                    ; min_floor
-
-    ; Track best free region [best_start, best_end) and total usable RAM bytes
-    xor     r15d, r15d                  ; best_size = 0
-    mov     qword [rel g_heap_base], 0
-    mov     qword [rel g_heap_end], 0
-    mov     qword [rel total_ram_bytes], 0
-
-    ; Check Multiboot mmap flag (bit 6 = 0x40)
-    mov     eax, [rdi + MBI_FLAGS]
-    test    eax, 0x40
-    jz      .fallback_mem_upper
-
-    mov     ebx, [rdi + MBI_MMAP_ADDR]  ; cur ptr (32-bit phys addr)
-    mov     ebp, [rdi + MBI_MMAP_LENGTH]
-    add     rbp, rbx                    ; end ptr
-
-.mmap_lp:
-    cmp     rbx, rbp
-    jae     .mmap_done
-
-    ; Multiboot mmap entry:
-    ;   [rbx + 0]  = uint32 size (size of entry excluding this 4-byte field)
-    ;   [rbx + 4]  = uint64 base_addr
-    ;   [rbx + 12] = uint64 length
-    ;   [rbx + 20] = uint32 type (1 = usable RAM)
-    mov     rax, rbp
-    sub     rax, rbx
-    cmp     rax, 24
-    jb      .err
-    mov     ecx, [rbx]
-    cmp     ecx, 20
-    jb      .err
-    add     rcx, 4
-    cmp     rcx, rax
-    ja      .err
-    mov     eax, [rbx + 20]
-    cmp     eax, 1
-    jne     .mmap_next
-
-    mov     r8,  [rbx + 4]              ; region start
-    mov     r9,  [rbx + 12]             ; region length
-    add     [rel total_ram_bytes], r9
-    add     r9, r8                     ; region end = start + length
-    jc      .err
-
-    ; 上位RAM候補は4GiB以上、16GiB未満に限定する。
-    ; 4GiBを跨ぐエントリでは上位側だけを候補とする。
-    mov     rax, 0x100000000
-    cmp     r9, rax
-    jbe     .low_region
-    cmp     r8, rax
-    cmovb   r8, rax
-    mov     rax, 0x400000000
-    cmp     r9, rax
-    cmova   r9, rax
-    jmp     .e_ok
-.low_region:
-    ; 下位RAMは従来のMMIO回避上限を維持する。
-    cmp     r8, r14
-    jae     .s_ok
-    mov     r8, r14
-.s_ok:
-    mov     rax, 0xF0000000
-    cmp     r9, rax
-    jbe     .e_ok
-    mov     r9, rax
-.e_ok:
-    cmp     r9, r8
-    jbe     .mmap_next
-
-    ; Subtract [mod_start, mod_end) -> up to 2 candidate intervals:
-    ;   Candidate 1 (below module): [r8, min(r9, mod_start))
-    ;   Candidate 2 (above module): [max(r8, mod_end), r9)
-    cmp     r13, r12                    ; no module?
-    jbe     .try_whole
-
-    ; Check if region overlaps module at all
-    cmp     r9, r12
-    jbe     .try_whole
-    cmp     r8, r13
-    jae     .try_whole
-
-    ; Candidate 1: [r8, mod_start)
-    mov     rax, r12
-    cmp     rax, r8
-    jbe     .try_above
-    mov     rcx, rax
-    sub     rcx, r8
-    cmp     rcx, r15
-    jbe     .try_above
-    mov     r15, rcx
-    mov     [rel g_heap_base], r8
-    mov     [rel g_heap_end], rax
-
-.try_above:
-    ; Candidate 2: [mod_end, r9)
-    cmp     r9, r13
-    jbe     .mmap_next
-    mov     rcx, r9
-    sub     rcx, r13
-    cmp     rcx, r15
-    jbe     .mmap_next
-    mov     r15, rcx
-    mov     [rel g_heap_base], r13
-    mov     [rel g_heap_end], r9
-    jmp     .mmap_next
-
-.try_whole:
-    mov     rcx, r9
-    sub     rcx, r8
-    cmp     rcx, r15
-    jbe     .mmap_next
-    mov     r15, rcx
-    mov     [rel g_heap_base], r8
-    mov     [rel g_heap_end], r9
-
-.mmap_next:
-    mov     eax, [rbx + 0]              ; entry size
-    add     rbx, rax
-    add     rbx, 4
-    jmp     .mmap_lp
-
-.fallback_mem_upper:
-    ; Use MBI_MEM_UPPER (KiB above 1 MiB)
-    mov     eax, [rdi + MBI_MEM_UPPER]
-    shl     rax, 10                     ; bytes above 1 MiB
-    lea     r9, [rax + 0x00100000]
-    mov     [rel total_ram_bytes], r9
-    mov     rax, 0xF0000000
-    cmp     r9, rax
-    jbe     .fb_eok
-    mov     r9, rax
-.fb_eok:
-    ; Test below & above module inside [r14, r9)
-    mov     r8, r14
-    cmp     r12, r8
-    jbe     .fb_above
-    mov     rax, r12
-    cmp     rax, r9
-    jbe     .fb_c1
-    mov     rax, r9
-.fb_c1:
-    mov     rcx, rax
-    sub     rcx, r8
-    mov     r15, rcx
-    mov     [rel g_heap_base], r8
-    mov     [rel g_heap_end], rax
-.fb_above:
-    cmp     r9, r13
-    jbe     .mmap_done
-    mov     rcx, r9
-    sub     rcx, r13
-    cmp     rcx, r15
-    jbe     .mmap_done
-    mov     r15, rcx
-    mov     [rel g_heap_base], r13
-    mov     [rel g_heap_end], r9
-
-.mmap_done:
-    ; Align heap_base up to 4096 bytes
-    mov     rax, [rel g_heap_base]
-    add     rax, 4095
-    and     rax, -4096
-    mov     [rel g_heap_base], rax
-    mov     [rel g_heap_cur], rax
-
-    ; Compute g_total_ram_mb = (total_ram_bytes + 524288) >> 20
-    mov     rax, [rel total_ram_bytes]
-    add     rax, 524288
-    shr     rax, 20
-    mov     [rel g_total_ram_mb], rax
-
-    cmp     r15, 0x01000000             ; need at least 16 MiB free
-    jb      .err
-    xor     eax, eax
-    jmp     .ret
+    mov qword [rel g_region_count], 0
+    mov qword [rel g_used_bytes], 0
+    mov qword [rel g_arena_used_mb], 0
+    mov qword [rel total_ram_bytes], 0
+    ; 単一モデルの起動構成のみ対応。マップなしでは安全側に停止。
+    cmp dword [rdi+MBI_MODS_COUNT], 1
+    jne .err
+    test dword [rdi+MBI_FLAGS], 0x40
+    jz .err
+    mov ebx, [rdi+MBI_MMAP_ADDR]
+    mov ebp, [rdi+MBI_MMAP_LENGTH]
+    add rbp, rbx
+    mov rax, 0x100000000
+    cmp rbp, rax
+    ja .err
+    mov [rel map_start], rbx
+    mov [rel map_end], rbp
+    mov [rel mbi_ptr], rdi
+    ; 全エントリの構造を先に検証する。
+    mov r15, rbx
+.validate:
+    cmp r15, rbp
+    je .scan
+    mov rax, rbp
+    sub rax, r15
+    cmp rax, 24
+    jb .err
+    mov ecx, [r15]
+    cmp ecx, 20
+    jb .err
+    add rcx, 4
+    cmp rcx, rax
+    ja .err
+    mov rax, [r15+4]
+    add rax, [r15+12]
+    jc .err
+    add r15, rcx
+    jmp .validate
+.scan:
+    cmp rbx, rbp
+    je .done
+    cmp dword [rbx+20], 1
+    jne .next
+    mov rax, [rbx+12]
+    add [rel total_ram_bytes], rax
+    jc .err
+    ; 下位と上位の窓を独立に切り出す。
+    mov r8, [rbx+4]
+    mov r9, r8
+    add r9, [rbx+12]
+    cmp r8, r14
+    cmovb r8, r14
+    mov eax, 0xF0000000
+    cmp r9, rax
+    cmova r9, rax
+    call .subtract_model
+    jc .err
+    mov r8, [rbx+4]
+    mov r9, r8
+    add r9, [rbx+12]
+    mov rax, 0x100000000
+    cmp r8, rax
+    cmovb r8, rax
+    mov rax, 0x400000000
+    cmp r9, rax
+    cmova r9, rax
+    call .subtract_model
+    jc .err
+.next:
+    mov eax, [rbx]
+    lea rbx, [rbx+rax+4]
+    jmp .scan
+.subtract_model:
+    cmp r8, r9
+    jae .empty
+    cmp r9, r12
+    jbe .add_region
+    cmp r8, r13
+    jae .add_region
+    push r9
+    cmp r9, r12
+    cmova r9, r12
+    call .add_region
+    pop r9
+    jc .return
+    mov r8, r13
+    jmp .add_region
+.empty:
+    clc
+.return:
+    ret
+.add_region:
+    ; 4KiB境界に内側へ丸める。小さな領域も保持する。
+    add r8, 4095
+    jc .empty
+    and r8, -4096
+    and r9, -4096
+    cmp r8, r9
+    jae .empty
+    ; 予約マップと重複する候補は全体を除外（保守的）。
+    mov r10, [rel map_start]
+.check_reserved:
+    cmp r10, [rel map_end]
+    jae .check_boot
+    cmp dword [r10+20], 1
+    je .advance
+    mov rax, [r10+4]
+    cmp rax, r9
+    jae .advance
+    add rax, [r10+12]
+    cmp rax, r8
+    ja .empty
+.advance:
+    mov eax, [r10]
+    lea r10, [r10+rax+4]
+    jmp .check_reserved
+.check_boot:
+    ; 起動情報を含む候補は除外する（通常は2MiB未満）。
+    mov rax, [rel map_start]
+    cmp rax, r9
+    jae .check_mbi
+    cmp [rel map_end], r8
+    ja .empty
+.check_mbi:
+    mov rax, [rel mbi_ptr]
+    cmp rax, r9
+    jae .check_existing
+    add rax, 4096
+    cmp rax, r8
+    ja .empty
+.check_existing:
+    lea r10, [rel g_regions]
+    mov rcx, [rel g_region_count]
+    xor edx, edx
+.overlap:
+    cmp rdx, rcx
+    jae .store
+    cmp r8, [r10+16]
+    jae .advance_region
+    cmp r9, [r10]
+    jbe .advance_region
+    ; 重複するavailableエントリは二重割当を避けるため起動拒否。
+    stc
+    ret
+.advance_region:
+    add r10, 24
+    inc rdx
+    jmp .overlap
+.store:
+    cmp rcx, 64
+    jae .full
+    mov [r10], r8
+    mov [r10+8], r8
+    mov [r10+16], r9
+    inc qword [rel g_region_count]
+    clc
+    ret
+.full:
+    stc
+    ret
+.done:
+    ; 最大領域を先頭へ移す。既存のArena配置を維持する。
+    lea r10, [rel g_regions]
+    mov rcx, [rel g_region_count]
+    xor r15d, r15d
+    xor r11d, r11d
+    xor edx, edx
+.best:
+    cmp rdx, rcx
+    jae .best_done
+    mov rax, [r10+16]
+    sub rax, [r10]
+    cmp rax, r15
+    jbe .best_next
+    mov r15, rax
+    mov r11, r10
+.best_next:
+    add r10, 24
+    inc rdx
+    jmp .best
+.best_done:
+    cmp r15, 0x1000000
+    jb .err
+    lea r10, [rel g_regions]
+    mov rax, [r11]
+    xchg rax, [r10]
+    mov [r11], rax
+    mov rax, [r11+8]
+    xchg rax, [r10+8]
+    mov [r11+8], rax
+    mov rax, [r11+16]
+    xchg rax, [r10+16]
+    mov [r11+16], rax
+    mov rax, [r10]
+    mov [rel g_heap_base], rax
+    mov [rel g_heap_cur], rax
+    mov rax, [r10+16]
+    mov [rel g_heap_end], rax
+    mov rax, [rel total_ram_bytes]
+    add rax, 524288
+    shr rax, 20
+    mov [rel g_total_ram_mb], rax
+    xor eax, eax
+    jmp .ret
 .err:
-    mov     rax, -1
+    mov rax, -1
 .ret:
-    pop     r15
-    pop     r14
-    pop     r13
-    pop     r12
-    pop     rbp
-    pop     rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
     ret
 
-; ----------------------------------------------------------------------------
-; void *sys_mmap_anon(uint64 size in rdi)
-; Allocates 64-byte-aligned zeroed memory from the bare-metal physical arena.
-; Returns pointer on success, -1 on OOM.
-; ----------------------------------------------------------------------------
+; BSP専用。各要求は一つの連続領域内で完結する。
 sys_mmap_anon:
-    mov     rax, [rel g_heap_cur]
-    add     rax, 63
-    and     rax, -64                    ; aligned start ptr
-
-    mov     rcx, rdi
-    add     rcx, 63
-    jc      .oom
-    and     rcx, -64                    ; aligned size (multiple of 64 bytes)
-
-    mov     rdx, rax
-    add     rdx, rcx
-    jc      .oom
-    cmp     rdx, [rel g_heap_end]
-    ja      .oom
-
-    mov     [rel g_heap_cur], rdx
-
-    ; Track allocated MiB for banner display
-    mov     r8, rdx
-    sub     r8, [rel g_heap_base]
-    add     r8, 524288
-    shr     r8, 20
-    mov     [rel g_arena_used_mb], r8
-
-    ; Fast AVX2 zeroing (64 bytes per iteration; rax is 64B aligned, rcx is 64B mult)
-    vxorps  ymm0, ymm0, ymm0
-    mov     r8, rax
-    mov     r9, rcx
-.zero_lp:
-    test    r9, r9
-    jz      .zero_done
+    xor esi, esi
+    jmp alloc_from_region
+; rdi=size, rsi=開始領域番号。診断用の領域指定入口。
+global alloc_from_region
+alloc_from_region:
+    mov rcx, rdi
+    test rcx, rcx
+    jz .oom
+    add rcx, 63
+    jc .oom
+    and rcx, -64
+    lea r10, [rel g_regions]
+    lea rax, [rsi+rsi*2]
+    lea r10, [r10+rax*8]
+.find:
+    cmp rsi, [rel g_region_count]
+    jae .oom
+    mov rax, [r10+8]
+    mov rdx, rax
+    add rdx, rcx
+    jc .next
+    cmp rdx, [r10+16]
+    ja .next
+    mov [r10+8], rdx
+    test rsi, rsi
+    jnz .account
+    mov [rel g_heap_cur], rdx
+.account:
+    add [rel g_used_bytes], rcx
+    mov r8, [rel g_used_bytes]
+    add r8, 524288
+    shr r8, 20
+    mov [rel g_arena_used_mb], r8
+    vxorps ymm0, ymm0, ymm0
+    mov r8, rax
+    mov r9, rcx
+.zero:
+    test r9, r9
+    jz .done
     vmovdqa [r8], ymm0
-    vmovdqa [r8 + 32], ymm0
-    add     r8, 64
-    sub     r9, 64
-    jmp     .zero_lp
-.zero_done:
+    vmovdqa [r8+32], ymm0
+    add r8, 64
+    sub r9, 64
+    jmp .zero
+.done:
     vzeroupper
     ret
-
+.next:
+    inc rsi
+    add r10, 24
+    jmp .find
 .oom:
-    mov     rax, -1
+    mov rax, -1
     ret
 
 ; ----------------------------------------------------------------------------
@@ -553,3 +582,12 @@ g_heap_base:     resq 1
 g_heap_cur:      resq 1
 g_heap_end:      resq 1
 g_arena_used_mb: resq 1
+
+alignb 8
+global g_regions, g_region_count, g_used_bytes
+g_regions: resq 64*3
+g_region_count: resq 1
+g_used_bytes: resq 1
+map_start: resq 1
+map_end: resq 1
+mbi_ptr: resq 1

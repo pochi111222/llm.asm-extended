@@ -1309,7 +1309,7 @@ d_1e6:          dq 1000000.0
 d_1e9:          dq 1000000000.0
 
 ban_line:       db "==============================================================================", 10, 0
-ban_title:      db "  asm-llm OS Extended v0.3.0 | Bare-Metal x86-64 Assembly", 10, 0
+ban_title:      db "  asm-llm OS Extended v0.4.0 | Bare-Metal x86-64 Assembly", 10, 0
 ban_cpu:        db "  CPU   : ", 0
 ban_avx_tsc:    db " (AVX2+FMA, ", 0
 ban_mhz_nl:     db " MHz)", 10, 0
