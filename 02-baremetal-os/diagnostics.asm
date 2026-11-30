@@ -1,11 +1,11 @@
-; メモリ診断 v0.1.0 — 読み取り専用、ページテーブル変更なし
+; メモリ診断 v0.2.0
 bits 64
 default rel
 %include "os_constants.inc"
 %include "constants.inc"
 extern g_mb_info, g_ctx, g_heap_base, g_heap_cur, g_heap_end, g_total_ram_mb
 extern write_cstr, write_u64, write_hex64_raw
-global diagnostics_mem
+global diagnostics_mem, diagnostics_memtest
 section .text
 %macro TEXT 1
     mov edi, 1
@@ -142,9 +142,121 @@ diagnostics_mem:
     pop r12
     pop rbx
     ret
+; 上位RAMの先頭8バイトを試験。Heapはまだ4GiB未満のみ。
+; 有効なMultibootマップと重複予約なしを確認し、元の値を復元する。
+diagnostics_memtest:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ebx, [rel g_mb_info]
+    test dword [rbx+MBI_FLAGS], 0x40
+    jz .skip
+    mov r12d, [rbx+MBI_MMAP_ADDR]
+    mov r13d, [rbx+MBI_MMAP_LENGTH]
+    add r13, r12
+    mov rax, 0x100000000
+    cmp r13, rax
+    ja .skip
+    ; 固定試験点4GiB。範囲外のVMでは実行しない。
+    mov r14, rax
+    xor r15d, r15d
+.scan:
+    cmp r12, r13
+    je .checked
+    mov rax, r13
+    sub rax, r12
+    cmp rax, 24
+    jb .skip
+    mov ecx, [r12]
+    cmp ecx, 20
+    jb .skip
+    add rcx, 4
+    cmp rcx, rax
+    ja .skip
+    mov rax, [r12+4]
+    mov rdx, rax
+    add rdx, [r12+12]
+    jc .skip
+    lea r8, [r14+8]
+    cmp rax, r8
+    jae .next
+    cmp rdx, r14
+    jbe .next
+    cmp dword [r12+20], 1
+    jne .skip
+    cmp rax, r14
+    ja .next
+    cmp rdx, r8
+    jb .next
+    mov r15d, 1
+.next:
+    add r12, rcx
+    jmp .scan
+.checked:
+    test r15d, r15d
+    jz .skip
+    ; CR3からPML4[0], PDPT[4], PD[0]を実走査。
+    mov rax, cr3
+    and rax, -4096
+    mov rax, [rax]
+    test al, 1
+    jz .skip
+    mov rdx, 0x000FFFFFFFFFF000
+    and rax, rdx
+    mov rax, [rax+32]
+    test al, 1
+    jz .skip
+    test al, 0x80
+    jnz .skip
+    and rax, rdx
+    mov rax, [rax]
+    mov rcx, rax
+    and ecx, 0x83
+    cmp ecx, 0x83
+    jne .skip
+    mov rdx, 0x000FFFFFFFE00000
+    and rax, rdx
+    cmp rax, r14
+    jne .skip
+    ; volatileな試験。キャッシュを含むCPU読み書きの確認でありRAM全域試験ではない。
+    mov rbx, [r14]
+    mov rax, 0x55AA1234FEDC9876
+    mov [r14], rax
+    mfence
+    cmp [r14], rax
+    jne .fail_restore
+    not rax
+    mov [r14], rax
+    mfence
+    cmp [r14], rax
+    jne .fail_restore
+    mov [r14], rbx
+    mfence
+    cmp [r14], rbx
+    jne .fail
+    TEXT test_pass
+    jmp .done
+.fail_restore:
+    mov [r14], rbx
+    mfence
+.fail:
+    TEXT test_fail
+    jmp .done
+.skip:
+    TEXT test_skip
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 section .rodata
 nl: db 10, 0
-cpu_title: db 91, 32, 67, 80, 85, 32, 47, 32, 80, 97, 103, 105, 110, 103, 32, 93, 10, 67, 111, 110, 102, 105, 103, 117, 114, 101, 100, 58, 32, 52, 32, 71, 105, 66, 32, 105, 100, 101, 110, 116, 105, 116, 121, 32, 109, 97, 112, 44, 32, 50, 32, 77, 105, 66, 32, 112, 97, 103, 101, 115, 10, 0
+cpu_title: db "[ CPU / Paging ]", 10, "Configured: 16 GiB identity map, 2 MiB pages", 10, 0
 cr0_lbl: db 67, 82, 48, 58, 32, 48, 120, 0
 cr3_lbl: db 67, 82, 51, 32, 47, 32, 80, 77, 76, 52, 58, 32, 48, 120, 0
 cr4_lbl: db 67, 82, 52, 58, 32, 48, 120, 0
@@ -174,3 +286,7 @@ arena_size: db 65, 114, 101, 110, 97, 32, 98, 121, 116, 101, 115, 58, 32, 0
 k_base: db 75, 32, 99, 97, 99, 104, 101, 32, 98, 97, 115, 101, 58, 32, 48, 120, 0
 v_base: db 86, 32, 99, 97, 99, 104, 101, 32, 98, 97, 115, 101, 58, 32, 48, 120, 0
 kv_size: db 75, 43, 86, 32, 99, 97, 99, 104, 101, 32, 98, 121, 116, 101, 115, 58, 32, 0
+
+test_pass: db "[memtest] PASS: 0x100000000, two patterns, original restored", 10, 0
+test_fail: db "[memtest] FAIL: read/write or restore mismatch", 10, 0
+test_skip: db "[memtest] SKIP: address not verified as available and mapped", 10, 0

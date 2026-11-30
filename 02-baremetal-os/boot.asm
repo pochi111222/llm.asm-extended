@@ -75,50 +75,48 @@ _start:
     mov     [g_boot_tsc], eax
     mov     [g_boot_tsc + 4], edx
 
-    ; Zero page tables (6 pages = 24 KiB = 6144 dwords)
+    ; 16 GiB identity map: PML4 + PDPT + 16 PD = 72 KiB
     mov     edi, pml4_table
     xor     eax, eax
-    mov     ecx, (6 * 4096) / 4
+    mov     ecx, (18 * 4096) / 4
     rep     stosd
-
-    ; PML4[0] -> pdpt_table | Present | Writable (0x03)
     mov     eax, pdpt_table
     or      eax, 0x03
     mov     [pml4_table], eax
 
-    ; PDPT[0..3] -> pd_tables[0..3] | Present | Writable (0x03)
+    ; PDPTの先頭16エントリを設定（各1 GiB）
+    mov     edi, pdpt_table
     mov     eax, pd_tables
     or      eax, 0x03
-    mov     [pdpt_table + 0], eax
+    mov     ecx, 16
+.fill_pdpt:
+    mov     [edi], eax
+    add     edi, 8
     add     eax, 4096
-    mov     [pdpt_table + 8], eax
-    add     eax, 4096
-    mov     [pdpt_table + 16], eax
-    add     eax, 4096
-    mov     [pdpt_table + 24], eax
+    loop    .fill_pdpt
 
-    ; Fill all 4 * 512 = 2048 PD entries with 2 MiB huge pages (0..4 GiB)
-    ; Entries 0..2031 (0x00000000..0xFDFFFFFF): flags 0x83 (P | RW | PS)
-    ; Entries 2032..2047 (0xFE000000..0xFFFFFFFF): flags 0x9B (P | RW | PWT | PCD | PS)
-    ;   -> Strong Uncacheable (UC) for Local APIC (0xFEE00000) & IOAPIC MMIO!
+    ; 32bit起動中でもPDEの上位32bitを設定する
     mov     edi, pd_tables
-    xor     ebx, ebx                    ; physical address = 0
-    xor     ecx, ecx                    ; entry index = 0..2047
+    xor     ebx, ebx
+    xor     ecx, ecx
 .fill_pd:
     mov     eax, ebx
-    cmp     ecx, 2032
-    jae     .mmio_flags
     or      eax, 0x83
-    jmp     .store_pde
-.mmio_flags:
-    or      eax, 0x9B
+    ; 従来のAPIC用MMIO属性は4GiB直下だけ維持
+    cmp     ecx, 2032
+    jb      .store_pde
+    cmp     ecx, 2048
+    jae     .store_pde
+    or      eax, 0x18
 .store_pde:
     mov     [edi], eax
-    mov     dword [edi + 4], 0          ; upper 32 bits = 0 (all < 4 GiB)
+    mov     eax, ecx
+    shr     eax, 11
+    mov     [edi + 4], eax
     add     edi, 8
-    add     ebx, 0x00200000             ; +2 MiB
+    add     ebx, 0x00200000
     inc     ecx
-    cmp     ecx, 2048
+    cmp     ecx, 8192
     jb      .fill_pd
 
     ; Load CR3 with PML4 physical address
@@ -396,7 +394,7 @@ section .bss
 alignb 4096
 pml4_table:     resb 4096
 pdpt_table:     resb 4096
-pd_tables:      resb 4 * 4096           ; 4 x 512 x 2 MiB = 4 GiB identity map
+pd_tables:      resb 16 * 4096          ; 16 GiB identity map
 
 alignb 16
 idt64:          resb 32 * 16
