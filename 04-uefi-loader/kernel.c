@@ -220,6 +220,7 @@ extern void tok_write_stdout(unsigned);
 U str_len(const char *s){U n=0;while(s[n])n++;return n;}
 U sys_write_all(U fd,const char *s,U n){(void)fd;for(U i=0;i<n;i++)put(s[i]);return 0;}
 static void dec(U n){char b[24];unsigned i=0;do{b[i++]=(char)('0'+n%10);n/=10;}while(n);while(i)put(b[--i]);}
+static void token_csv(const char *label,const unsigned *tokens,U n){msg(label);for(U i=0;i<n;i++){if(i)put(',');dec(tokens[i]);}msg("\r\n");}
 static int eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
 static U ticks(void){unsigned a,d;__asm__ volatile("lfence; rdtsc":"=a"(a),"=d"(d)::"memory");return ((U)d<<32)|a;}
 static U timer_hz(void){
@@ -235,24 +236,30 @@ static char line[4096];
 static int readline(void){static int skip_lf;U n=0;int overflow=0;for(;;){if(!(rd(0x3fd)&1)){idle();continue;}unsigned char c=rd(0x3f8);if(skip_lf){skip_lf=0;if(c==10)continue;}if(c==13||c==10){skip_lf=c==13;line[n]=0;msg("\r\n");return !overflow;}if(c==8||c==127){if(n){do{n--;}while(n&&((unsigned char)line[n]&0xc0)==0x80);}continue;}if(c<32)continue;if(n+1>=sizeof(line)){overflow=1;continue;}line[n++]=(char)c;}}
 static int utf8_ok(const unsigned char *s){while(*s){unsigned c=*s++;if(c<128)continue;unsigned n,min=128,max=191;if(c>=194&&c<=223)n=1;else if(c>=224&&c<=239){n=2;if(c==224)min=160;if(c==237)max=159;}else if(c>=240&&c<=244){n=3;if(c==240)min=144;if(c==244)max=143;}else return 0;if(*s<min||*s>max)return 0;s++;while(--n){if(*s<128||*s>191)return 0;s++;}}return 1;}
 static void chat_loop(void){
- U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0;
+ U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.0 | UEFI | single core\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /halt, /help)\r\n");
+ unsigned *generated=(unsigned*)C(BUF_GEN);
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.1 | UEFI | single core\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /halt, /help)\r\n");
  for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
+ if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
  if(eq(line,"/mem")){field("Model bytes: ",C(MMAP_SIZE));field("Arena bytes: ",C(ARENA_SIZE));field("Allocator free bytes: ",free_bytes());msg("ctx=");dec(pos);put('/');dec(seq);msg("\r\n");continue;}
  if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
- if(eq(line,"/help")){msg("/clear /think /nothink /mem /halt /help\r\n");continue;}
+ if(eq(line,"/help")){msg("/clear /think /nothink /mem /trace /notrace /halt /help\r\n");continue;}
  if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
  U n=tok_build_chat_prompt(line,prompt,8192,0,think);if(!n||n+3>seq){msg("[chat] prompt too long\r\n");continue;}int valid=1;for(U i=0;i<n;i++)if(prompt[i]>=vocab)valid=0;if(!valid){msg("[chat] invalid token\r\n");continue;}
  if(pos&&pos+n+64>=seq){pos=0;msg("[chat] context full, resetting KV-cache\r\n");}
+ if(trace){field("TRACE_START_POS: ",pos);field("TRACE_THINK: ",think);token_csv("PROMPT_TOKENS:",prompt,n);}
  U start=ticks();for(U i=0;i<n;i++)transformer_forward(prompt[i],pos++,i+1==n);U pre=ticks()-start;
+ if(trace)field("PREFILL_LOGITS_FNV1A64: ",checksum((const unsigned char*)logits,vocab*4));
  U next=argmax_f32(logits,vocab),gen=0,passes=0;start=ticks();
  while(gen<1024&&pos+2<seq&&next<vocab&&next!=C(EOS_1)&&next!=C(EOS_2)){
+  if(trace)generated[gen]=(unsigned)next;
   tok_write_stdout((unsigned)next);gen++;int more=gen<1024&&pos+3<seq;transformer_forward((unsigned)next,pos++,more);if(!more)break;passes++;next=argmax_f32(logits,vocab);
  }
  U elapsed=ticks()-start;msg("\r\n");if(pos+2<seq){transformer_forward(151645,pos++,0);transformer_forward(198,pos++,0);}
+ if(trace)token_csv("GEN_TOKENS:",generated,gen);
  stats("[asm-llm-os] prefill: ",n,n,pre,hz);msg("\r\n");stats("[asm-llm-os] decode : ",gen,passes,elapsed,hz);msg(" cores=1 ctx=");dec(pos);put('/');dec(seq);msg("\r\n");
  }
 }
