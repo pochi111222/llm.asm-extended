@@ -239,7 +239,7 @@ static void chat_loop(void){
  U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
  unsigned *generated=(unsigned*)C(BUF_GEN);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.3 | UEFI | single core\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /halt, /help)\r\n");
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.4 | UEFI | single core\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /halt, /help)\r\n");
  for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
@@ -280,6 +280,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(!cpu_init()||!runtime_test()){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
  if(!smp_probe(bi)){msg("[FAIL] SMP probe; power off VM.\r\n");goto halt;}
  if(!mailbox_test()){msg("[FAIL] AP mailbox; power off VM.\r\n");goto halt;}
+ if(!parallel_test()){msg("[FAIL] Parallel matmul; power off VM.\r\n");goto halt;}
  if(!model_test(bi)){msg("[FAIL] Model initialization\r\n");goto halt;}
  if(!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);

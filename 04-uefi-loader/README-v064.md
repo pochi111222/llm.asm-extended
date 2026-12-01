@@ -1,0 +1,2 @@
+# v0.6.4
+Diagnostic only: BSP quantizes once, publishes AP rows through release/acquire mailbox, computes its own rows, waits for completion. 32 trials, K=128, M=2..17, FP16 scales, signed weights, varying inputs, bitwise comparison and output tail guard. No change to inference dispatch. AP timeout stops kernel. No AP: skip. Expected completed jobs 0x222, trials 0x20. Build with build.sh; run usual trace regression. NASM/link/VM not tested here.

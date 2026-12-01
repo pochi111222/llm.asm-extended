@@ -23,7 +23,7 @@ static void delay_ticks(U hz,U us){U start=ticks(),delta=hz*us/1000000;while(tic
  * arguments and results; no shared allocator or UART use by worker. */
 static struct __attribute__((aligned(64))) {
  unsigned request, done, op;
- U a,b,n,result;
+ U a,b,n,result,k,r0,r1;
 } mailbox;
 static float work_a[32] __attribute__((aligned(64))),work_b[32] __attribute__((aligned(64)));
 static void ap_worker(void){
@@ -34,6 +34,7 @@ static void ap_worker(void){
   U result=0;
   if(mailbox.op==1)result=mailbox.a+mailbox.b;
   else if(mailbox.op==2){union {float f;unsigned u;} v;v.f=dot_f32_avx2((const float*)mailbox.a,(const float*)mailbox.b,mailbox.n);result=v.u;}
+  else if(mailbox.op==3){matmul_q8_0_range((const void*)mailbox.a,(const float*)mailbox.b,(float*)mailbox.n,mailbox.k,mailbox.r0,mailbox.r1);result=1;}
   mailbox.result=result;last=req;
   __atomic_store_n(&mailbox.done,req,__ATOMIC_RELEASE);
  }
@@ -88,4 +89,30 @@ static int smp_probe(BOOTINFO *bi){
  if(!__atomic_load_n(&ap_state,__ATOMIC_ACQUIRE)&&!ipi(target,0x4608))return 0;
  U start=ticks();while(ticks()-start<hz*5){unsigned state=__atomic_load_n(&ap_state,__ATOMIC_ACQUIRE);if(state==1||state==2)break;idle();}
  if(__atomic_load_n(&ap_state,__ATOMIC_ACQUIRE)!=1)return 0;field("Online APIC ID: ",ap_id);msg("[PASS] AP startup and SIMD initialization\r\nOnline CPUs: 2; inference cores: 1\r\n");return 1;
+}
+
+/* Quantize once on BSP; both cores read the shared quantized vector.
+ * Each core writes disjoint output rows. No inference dispatch change. */
+static unsigned char mm_w[17][136] __attribute__((aligned(64)));
+static float mm_x[128] __attribute__((aligned(64))),mm_ref[17],mm_out[17];
+static int parallel_test(void){
+ if(__atomic_load_n(&ap_state,__ATOMIC_ACQUIRE)!=1){msg("[SKIP] Parallel matmul: no AP online\r\n");return 1;}
+ U hz=timer_hz();if(!hz)return 0;
+ for(unsigned trial=0;trial<32;trial++){
+  U m=2+trial%16,mid=m/2;
+  for(unsigned j=0;j<128;j++)mm_x[j]=(float)((int)((j+trial)%23)-11)/8.0f;
+  for(unsigned i=0;i<17;i++){for(unsigned j=0;j<128;j++)mm_w[i][j]=(unsigned char)((int)((i*7+j*3+trial)%31)-15);for(unsigned j=128;j<136;j+=2){mm_w[i][j]=0;mm_w[i][j+1]=0x38;}mm_out[i]=123456.0f;}
+  quantize_x_q8_0(mm_x,128);matmul_q8_0_range(mm_w,mm_x,mm_ref,128,0,m);
+  unsigned req=__atomic_load_n(&mailbox.request,__ATOMIC_RELAXED);
+  if(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req)return 0;
+  mailbox.op=3;mailbox.a=(U)mm_w;mailbox.b=(U)mm_x;mailbox.n=(U)mm_out;mailbox.k=128;mailbox.r0=mid;mailbox.r1=m;
+  ++req;__atomic_store_n(&mailbox.request,req,__ATOMIC_RELEASE);
+  U start=ticks();matmul_q8_0_range(mm_w,mm_x,mm_out,128,0,mid);
+  while(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req){if(ticks()-start>=hz*10)return 0;idle();}
+  if(mailbox.result!=1)return 0;
+  for(U i=0;i<m;i++){union{float f;unsigned u;} a,b;a.f=mm_ref[i];b.f=mm_out[i];if(a.u!=b.u||(a.u&0x7f800000)==0x7f800000)return 0;}
+  for(U i=m;i<17;i++)if(mm_out[i]!=123456.0f)return 0;
+ }
+ field("Parallel matmul trials: ",32);field("Mailbox completed jobs: ",__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE));
+ msg("[PASS] Parallel Q8_0 matmul bitwise comparison\r\n");return 1;
 }
