@@ -13,7 +13,8 @@ clang --target=x86_64-unknown-none-elf -c 04-uefi-loader/cpu_test.S -o build/uef
 nasm -f elf64 -Ishared/ -DBARE_METAL=1 -DFAST_Q8=1 shared/transformer.asm -o build/uefi/transformer.o
 nasm -f elf64 shared/math.asm -o build/uefi/math.o
 nasm -f elf64 -Ishared/ shared/tokenizer.asm -o build/uefi/tokenizer.o
-ld.lld -T 04-uefi-loader/kernel.ld -o build/uefi/KERNEL.ELF build/uefi/kernel.o build/uefi/kernel_entry.o build/uefi/matmul.o build/uefi/cpu_test.o build/uefi/transformer.o build/uefi/math.o build/uefi/tokenizer.o
+clang --target=x86_64-unknown-none-elf -c 04-uefi-loader/ap_trampoline.S -o build/uefi/ap_trampoline.o
+ld.lld -T 04-uefi-loader/kernel.ld -o build/uefi/KERNEL.ELF build/uefi/kernel.o build/uefi/kernel_entry.o build/uefi/matmul.o build/uefi/cpu_test.o build/uefi/transformer.o build/uefi/math.o build/uefi/tokenizer.o build/uefi/ap_trampoline.o
 file build/uefi/BOOTX64.EFI build/uefi/KERNEL.ELF
 # FAT EFI boot image, then El Torito UEFI ISO
 rm -f build/uefi/efiboot.img
@@ -24,4 +25,4 @@ mcopy -i build/uefi/efiboot.img build/uefi/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i build/uefi/efiboot.img build/uefi/KERNEL.ELF ::/KERNEL.ELF
 mkdir -p build/uefi/iso
 cp build/uefi/efiboot.img build/uefi/iso/efiboot.img
-xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.6.1.iso build/uefi/iso
+xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.6.2.iso build/uefi/iso

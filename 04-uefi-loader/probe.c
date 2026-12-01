@@ -1,4 +1,4 @@
-/* v0.6.1: UEFI離脱試験。カーネルへの移行は次期。 */
+/* v0.6.2: UEFI離脱試験。カーネルへの移行は次期。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -7,7 +7,7 @@ typedef U S;
 typedef struct { U sig; unsigned rev,size,crc,res; } HDR;
 typedef struct OUT OUT;
 struct OUT { P reset; S (EFIAPI *print)(OUT*,C*); };
-typedef struct { HDR h; P vendor; unsigned revision; P cinhandle,cin,cout_handle; OUT *out; P errhandle,err,runtime; struct BS *bs; } ST;
+typedef struct { HDR h; P vendor; unsigned revision; P cinhandle,cin,cout_handle; OUT *out; P errhandle,err,runtime; struct BS *bs; U config_count; P config; } ST;
 typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P after_exit[9]; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 static unsigned char buf[262144] __attribute__((aligned(8)));
@@ -16,6 +16,7 @@ static void say(C *s){out->print(out,s);}
 static void hex(U x){ C s[19]; s[0]='0';s[1]='x'; for(int i=0;i<16;i++){unsigned n=(x>>((15-i)*4))&15;s[i+2]=n<10?'0'+n:'A'+n-10;}s[18]=0;say(s);}
 #include "bootinfo.h"
 static BOOTINFO info;
+_Static_assert(__builtin_offsetof(ST,config)==112,"UEFI configuration table offset");
 _Static_assert(__builtin_offsetof(BS,exit_boot)==232,"UEFI ABI offset");
 static void wr(unsigned short p,unsigned char v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
 static unsigned char rd(unsigned short p){unsigned char v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
@@ -89,7 +90,7 @@ static int prepare_kernel(BS *bs){
  t[0]=(tables+4096)|3;
  for(U i=0;i<16;i++){
   t[512+i]=(tables+(2+i)*4096)|3;
-  for(U j=0;j<512;j++)t[(2+i)*512+j]=((i*512+j)*0x200000ULL)|0x83;
+  for(U j=0;j<512;j++)t[(2+i)*512+j]=((i*512+j)*0x200000ULL)|0x83|((i==3 && j>=496)?0x18:0);
  }
  field("Kernel CR3 prepared: ",tables);field("Kernel stack base: ",stack_base);
  return 1;
@@ -114,7 +115,7 @@ static U load_kernel(BS *bs){
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v0.6.1 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v0.6.2 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=rd(0x3fd);
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -123,7 +124,7 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v0.6.1: send lowercase a to begin\r\n");
+ msg("v0.6.2: send lowercase a to begin\r\n");
  for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");
@@ -135,13 +136,25 @@ S EFIAPI efi_main(P image, ST *st){
  if(!prepare_kernel(bs)){msg("[FAIL] Kernel allocation\r\n");goto stop;}
  U entry=load_kernel(bs); if(!entry){msg("[FAIL] ELF load\r\n");goto stop;}
  info.kernel_cr3=tables;info.stack_base=stack_base;
+ /* ACPI 2.0 configuration table preferred, ACPI 1.0 fallback. */
+ typedef struct { GUID guid; P table; } CONFIG;
+ CONFIG *cfg=st->config;
+ for(U i=0;i<st->config_count && i<4096;i++){
+  GUID *g=&cfg[i].guid;
+  if(g->b==0xe4f1 && g->c==0x11d3 && g->a==0x8868e871){
+   const unsigned char tail[]={0xbc,0x22,0,0x80,0xc7,0x3c,0x88,0x81};int ok=1;for(int j=0;j<8;j++)if(g->d[j]!=tail[j])ok=0;if(ok){info.rsdp=(U)cfg[i].table;break;}
+  }
+  if(g->a==0xeb9d2d30 && g->b==0x2d88 && g->c==0x11d3){const unsigned char tail[]={0x9a,0x16,0,0x90,0x27,0x3f,0xc1,0x4d};int ok=1;for(int j=0;j<8;j++)if(g->d[j]!=tail[j])ok=0;if(ok)info.rsdp=(U)cfg[i].table;}
+ }
+ U ap=0x8000;if(!bs->allocpages(2,2,1,&ap))info.ap_page=ap;
+ field("ACPI RSDP: ",info.rsdp);field("Reserved AP page: ",info.ap_page);
  S rc=0; unsigned ver=0; U size,key,stride;
  /* 最終マップ取得から離脱まで、他のUEFIサービスを呼ばない。 */
  for(unsigned attempt=0;attempt<8;attempt++){
   size=sizeof(buf);key=0;stride=0;
   rc=bs->map(&size,buf,&key,&stride,&ver);
   if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){msg("GetMemoryMap failed\r\n");field("status: ",rc);goto stop;}
-  info.magic=0x4c4c4d424f4f5431ULL;info.version=3;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
+  info.magic=0x4c4c4d424f4f5431ULL;info.version=4;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
   msg("[5] Final map acquired; calling ExitBootServices\r\n");
   rc=bs->exit_boot(image,key);
   if(!rc)goto exited;
