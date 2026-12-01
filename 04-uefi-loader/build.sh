@@ -6,10 +6,11 @@ clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -fshor
 lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:build/uefi/BOOTX64.EFI build/uefi/probe.obj
 file build/uefi/BOOTX64.EFI
 # FAT EFI boot image, then El Torito UEFI ISO
+rm -f build/uefi/efiboot.img
 truncate -s 16M build/uefi/efiboot.img
 mkfs.vfat -F 16 build/uefi/efiboot.img
 mmd -i build/uefi/efiboot.img ::/EFI ::/EFI/BOOT
 mcopy -i build/uefi/efiboot.img build/uefi/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mkdir -p build/uefi/iso
 cp build/uefi/efiboot.img build/uefi/iso/efiboot.img
-xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.5.0.iso build/uefi/iso
+xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.5.1a.iso build/uefi/iso

@@ -1,0 +1,4 @@
+/* 64bit引き継ぎ形式。アドレスは現行UEFIのidentity mappingを前提とする。 */
+typedef struct {
+ unsigned long long magic, version, size, map_address, map_bytes, descriptor_bytes, descriptor_version, map_key;
+} BOOTINFO;
