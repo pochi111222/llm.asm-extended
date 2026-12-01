@@ -19,13 +19,57 @@ static volatile unsigned *lapic;
 static int ipi_wait(void){for(unsigned i=0;i<10000000;i++){if(!(lapic[0x300/4]&0x1000))return 1;idle();}return 0;}
 static int ipi(unsigned id,unsigned cmd){if(!ipi_wait())return 0;lapic[0x310/4]=id<<24;lapic[0x300/4]=cmd;return ipi_wait();}
 static void delay_ticks(U hz,U us){U start=ticks(),delta=hz*us/1000000;while(ticks()-start<delta)idle();}
+/* Single producer (BSP), single consumer (AP). Release/acquire publishes
+ * arguments and results; no shared allocator or UART use by worker. */
+static struct __attribute__((aligned(64))) {
+ unsigned request, done, op;
+ U a,b,n,result;
+} mailbox;
+static float work_a[32] __attribute__((aligned(64))),work_b[32] __attribute__((aligned(64)));
+static void ap_worker(void){
+ unsigned last=0;
+ for(;;){
+  unsigned req=__atomic_load_n(&mailbox.request,__ATOMIC_ACQUIRE);
+  if(req==last){idle();continue;}
+  U result=0;
+  if(mailbox.op==1)result=mailbox.a+mailbox.b;
+  else if(mailbox.op==2){union {float f;unsigned u;} v;v.f=dot_f32_avx2((const float*)mailbox.a,(const float*)mailbox.b,mailbox.n);result=v.u;}
+  mailbox.result=result;last=req;
+  __atomic_store_n(&mailbox.done,req,__ATOMIC_RELEASE);
+ }
+}
+static int mailbox_call(unsigned op,U a,U b,U n,U hz,U *result){
+ unsigned req=__atomic_load_n(&mailbox.request,__ATOMIC_RELAXED);
+ if(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req)return 0;
+ mailbox.op=op;mailbox.a=a;mailbox.b=b;mailbox.n=n;
+ ++req;__atomic_store_n(&mailbox.request,req,__ATOMIC_RELEASE);
+ U start=ticks();while(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req){if(ticks()-start>=hz*10)return 0;idle();}
+ *result=mailbox.result;return 1;
+}
+static int mailbox_test(void){
+ if(__atomic_load_n(&ap_state,__ATOMIC_ACQUIRE)!=1){msg("[SKIP] Mailbox: no AP online\r\n");return 1;}
+ U hz=timer_hz(),r;if(!hz)return 0;
+ if(!mailbox_call(1,0x100000000ULL,42,0,hz,&r)||r!=0x10000002aULL)return 0;
+ field("AP integer result: ",r);msg("[PASS] AP mailbox integer job\r\n");
+ for(unsigned i=0;i<32;i++){work_a[i]=2.0f;work_b[i]=3.0f;}
+ if(!mailbox_call(2,(U)work_a,(U)work_b,32,hz,&r)||r!=0x43400000)return 0;
+ field("AP dot FP32 bits: ",r);msg("[PASS] AP mailbox NASM AVX2 dot\r\n");
+ for(unsigned i=0;i<256;i++){
+  work_a[0]=(float)i;work_b[0]=3.0f;
+  union {float f;unsigned u;} expected;expected.f=186.0f+3.0f*(float)i;
+  if(!mailbox_call(1,i,0x100000000ULL,0,hz,&r)||r!=0x100000000ULL+i)return 0;
+  if(!mailbox_call(2,(U)work_a,(U)work_b,32,hz,&r)||r!=expected.u)return 0;
+ }
+ field("Mailbox completed jobs: ",__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE));
+ msg("[PASS] AP mailbox repeated dispatch and synchronization\r\n");return 1;
+}
 static void ap_main(void){
  __atomic_store_n(&ap_state,3,__ATOMIC_RELEASE);
  DTR gd={sizeof(gdt)-1,(U)gdt},id={sizeof(idt)-1,(U)idt};install_tables(&gd,&id);
  unsigned a,b,c,d;cpuid(1,0,&a,&b,&c,&d);ap_id=b>>24;
  U rsp;__asm__ volatile("mov %%rsp,%0":"=r"(rsp));
  int ok=ap_id==ap_expected&&rsp<ap_stack_top&&rsp>=ap_stack_top-65536&&cpu_init();
- __atomic_store_n(&ap_state,ok?1:2,__ATOMIC_RELEASE);for(;;)idle();
+ __atomic_store_n(&ap_state,ok?1:2,__ATOMIC_RELEASE);if(ok)ap_worker();for(;;)idle();
 }
 static int smp_probe(BOOTINFO *bi){
  unsigned a,b,c,d;cpuid(1,0,&a,&b,&c,&d);if(!(d&(1<<9)))return 0;
