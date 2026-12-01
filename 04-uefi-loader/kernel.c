@@ -183,6 +183,37 @@ static int model_test(BOOTINFO *bi){
  const double *freq=(const double*)C(BUF_INV_FREQ);if(freq[0]!=1.0)return 0;for(unsigned i=1;i<64;i++)if(!(freq[i]>0&&freq[i]<freq[i-1]))return 0;
  msg("[PASS] RoPE frequencies\r\n");field("Allocator free after model_init: ",free_bytes());return 1;
 }
+/* Fixed-token regression: original NASM forward and argmax. */
+extern void transformer_forward(unsigned token,U pos,int compute_logits);
+extern U argmax_f32(const float *x,U n);
+static int finite_nonzero(const float *p,U n){
+ int nonzero=0;for(U i=0;i<n;i++){union {float f;unsigned u;} x={p[i]};if((x.u&0x7f800000U)==0x7f800000U)return 0;if(x.u&0x7fffffffU)nonzero=1;}return nonzero;
+}
+static int forward_test(void){
+ const U vocab=C(VOCAB_SIZE),seq=C(MAX_SEQ);float *logits=(float*)C(BUF_LOGITS);
+ unsigned token=151644; /* Qwen3 IM_START */
+ if(vocab!=151936||seq<4)return 0;
+ for(U pos=0;pos<4;pos++){
+  field("Forward position: ",pos);field("Input token: ",token);
+  /* Poison logits so an incomplete write cannot silently pass. */
+  for(U i=0;i<vocab;i++){union {unsigned u;float f;} x={0x7fc00000U};logits[i]=x.f;}
+  transformer_forward(token,pos,1);
+  if(!finite_nonzero(logits,vocab))return 0;
+  U next=argmax_f32(logits,vocab),ref=0;
+  for(U i=1;i<vocab;i++)if(logits[i]>logits[ref])ref=i;
+  if(next>=vocab||next!=ref)return 0;
+  /* FAST_Q8 cache layout: layer, KV head, position, head dimension. */
+  for(U l=0;l<28;l++)for(U h=0;h<8;h++){
+   U off=((l*8+h)*seq+pos)*128;
+   if(!finite_nonzero((float*)C(BUF_K_CACHE)+off,128)||!finite_nonzero((float*)C(BUF_V_CACHE)+off,128))return 0;
+  }
+  union {float f;unsigned u;} peak={logits[next]};
+  field("Logits FNV1a64: ",checksum((const unsigned char*)logits,vocab*4));
+  field("Peak logit FP32 bits: ",peak.u);field("Next token: ",next);
+  msg("[PASS] Forward logits argmax and KV cache\r\n");token=(unsigned)next;
+ }
+ msg("[PASS] Four consecutive NASM forward steps\r\n");return 1;
+}
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
@@ -197,6 +228,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  msg("[PASS] Multi-region allocator\r\n");
  if(!cpu_init()||!runtime_test()){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
  if(!model_test(bi)){msg("[FAIL] Model initialization\r\n");goto halt;}
+ if(!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
