@@ -35,6 +35,7 @@ static void ap_worker(void){
   if(mailbox.op==1)result=mailbox.a+mailbox.b;
   else if(mailbox.op==2){union {float f;unsigned u;} v;v.f=dot_f32_avx2((const float*)mailbox.a,(const float*)mailbox.b,mailbox.n);result=v.u;}
   else if(mailbox.op==3){matmul_q8_0_range((const void*)mailbox.a,(const float*)mailbox.b,(float*)mailbox.n,mailbox.k,mailbox.r0,mailbox.r1);result=1;}
+  else if(mailbox.op==4){gqa_attn_range(mailbox.a,mailbox.b,mailbox.n,mailbox.r0,mailbox.r1);result=1;}
   mailbox.result=result;last=req;
   __atomic_store_n(&mailbox.done,req,__ATOMIC_RELEASE);
  }
@@ -122,4 +123,17 @@ static int parallel_test(void){
  }
  field("Parallel matmul trials: ",32);field("Mailbox completed jobs: ",__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE));
  msg("[PASS] Parallel Q8_0 matmul bitwise comparison\r\n");return 1;
+}
+
+/* Each head owns its score scratch and output; Q and KV are read-only.
+ * Wait for AP before transformer advances or reuses any buffer. */
+static int parallel_attention(U base,U pos,U scale,U heads,U hz){
+ U mid=heads/2;if(!hz||!ap_available()||!mid)return 0;
+ unsigned req=__atomic_load_n(&mailbox.request,__ATOMIC_RELAXED);
+ if(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req)return 0;
+ mailbox.op=4;mailbox.a=base;mailbox.b=pos;mailbox.n=scale;mailbox.r0=mid;mailbox.r1=heads;
+ ++req;__atomic_store_n(&mailbox.request,req,__ATOMIC_RELEASE);
+ U start=ticks();gqa_attn_range(base,pos,scale,0,mid);
+ while(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req){if(ticks()-start>=hz*10)return 0;idle();}
+ return mailbox.result==1;
 }
