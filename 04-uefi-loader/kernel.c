@@ -149,19 +149,21 @@ extern void quantize_x_q8_0(const float*,U);
 extern void matmul_q8_0_range(const void*,const float*,float*,U,U,U);
 extern void gqa_attn_range(U,U,U,U,U);
 static unsigned inference_cores=1;
+static unsigned online_cores=1;
+static void ap_counts(void);
 static U parallel_jobs,attention_jobs,parallel_hz;
 static int parallel_matmul(const void*,const float*,float*,U,U,U);
 static int ap_available(void);
 static int parallel_attention(U,U,U,U,U);
 void tp_matmul_q8_0(const void *w,const float *x,float *out,U m,U k){
  quantize_x_q8_0(x,k);
- if(inference_cores==2 && m>=2){
+ if(inference_cores>1 && m>=2){
   if(!parallel_matmul(w,x,out,m,k,parallel_hz)){msg("[FAIL] Inference AP job; power off VM.\r\n");for(;;)idle();}
   parallel_jobs++;
  }else matmul_q8_0_range(w,x,out,k,0,m);
 }
 void tp_gqa_attn(U base,U pos,U scale,U heads){
- if(inference_cores==2 && heads>=2){
+ if(inference_cores>1 && heads>=2){
   if(!parallel_attention(base,pos,scale,heads,parallel_hz)){msg("[FAIL] Attention AP job; power off VM.\r\n");for(;;)idle();}
   attention_jobs++;
  }else gqa_attn_range(base,pos,scale,0,heads);
@@ -258,15 +260,14 @@ static void chat_loop(void){
  U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
  unsigned *generated=(unsigned*)C(BUF_GEN);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.6 | UEFI | selectable cores (default 1)\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /cores, /halt, /help)\r\n");
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.7 | UEFI | selectable cores (default 1)\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /cores, /halt, /help)\r\n");
  for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
  if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
- if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")){
-  if(eq(line,"/cores 2")){if(!ap_available()||!parallel_hz){msg("[cores] AP unavailable\r\n");continue;}inference_cores=2;}
-  else if(eq(line,"/cores 1"))inference_cores=1;
-  msg("[cores] inference cores=");dec(inference_cores);msg("\r\n");continue;
+ if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")||eq(line,"/cores 3")||eq(line,"/cores 4")){
+  if(!eq(line,"/cores")){unsigned requested=line[7]-'0';if(requested>online_cores){msg("[cores] CPU unavailable\r\n");continue;}inference_cores=requested;}
+  msg("[cores] inference cores=");dec(inference_cores);msg(" online=");dec(online_cores);msg("\r\n");ap_counts();continue;
  }
  if(eq(line,"/mem")){field("Model bytes: ",C(MMAP_SIZE));field("Arena bytes: ",C(ARENA_SIZE));field("Allocator free bytes: ",free_bytes());msg("ctx=");dec(pos);put('/');dec(seq);msg("\r\n");continue;}
  if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
@@ -309,9 +310,11 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
  if(ap_available()){
   parallel_hz=timer_hz();if(!parallel_hz)goto halt;
-  inference_cores=2;msg("[smp] Dual-core forward regression\r\n");
-  if(!forward_test()||!parallel_jobs||attention_jobs!=112){msg("[FAIL] Dual-core forward regression\r\n");goto halt;}
-  field("Dual-core forward jobs: ",parallel_jobs);field("Dual-core attention jobs: ",attention_jobs);msg("[PASS] Dual-core forward logits bitwise checksum comparison\r\n");
+  for(inference_cores=2;inference_cores<=online_cores;inference_cores++){
+   U j=parallel_jobs,t=attention_jobs;field("Forward regression cores: ",inference_cores);
+   if(!forward_test()||parallel_jobs-j!=452||attention_jobs-t!=112){msg("[FAIL] Multicore forward regression\r\n");goto halt;}
+   field("Multicore forward jobs: ",parallel_jobs-j);field("Multicore attention jobs: ",attention_jobs-t);msg("[PASS] Multicore forward logits bitwise checksum comparison\r\n");
+  }ap_counts();
   inference_cores=1;
  }
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);

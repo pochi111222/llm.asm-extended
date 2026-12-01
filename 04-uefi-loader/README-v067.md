@@ -1,0 +1,6 @@
+# v0.6.7 — up to four xAPIC CPUs
+Sequential AP startup reuses the reserved SIPI page only after the preceding AP acknowledges entry and SIMD initialization. Each AP has a 64 KiB stack and an aligned private mailbox. BSP publishes disjoint row/head ranges to all selected APs before computing its own range; waits for all completions before reusing scratch. No changes to NASM or BootInfo. Polling, xAPIC, maximum four CPUs; additional CPUs ignored. Startup failure or job timeout is fatal. Default one core. /cores 1 through /cores 4 select available CPUs; /cores reports cumulative per-AP completion counters. Chat counters count dispatch groups, not individual AP jobs.
+
+Test with 2 vCPUs first, then 4 vCPUs (VM powered off). Each AP runs 514 mailbox tests; each available multicore mode runs 32 matrix comparisons and four model forward comparisons (452 matmul groups, 112 attention groups). For each available mode run /trace, /nothink, /cores N, /clear, こんにちは, /clear, ちらし寿司の作り方を教えてください。, /mem, /cores. Compare tokens, checksums, memory and decode times. Repeat runs for performance. Host SMT and swapping can limit scaling.
+
+C compilation and EFI link checked; NASM final link and VM execution not checked in authoring environment.
