@@ -148,7 +148,17 @@ static int runtime_test(void){
 extern void quantize_x_q8_0(const float*,U);
 extern void matmul_q8_0_range(const void*,const float*,float*,U,U,U);
 extern void gqa_attn_range(U,U,U,U,U);
-void tp_matmul_q8_0(const void *w,const float *x,float *out,U m,U k){quantize_x_q8_0(x,k);matmul_q8_0_range(w,x,out,k,0,m);}
+static unsigned inference_cores=1;
+static U parallel_jobs,parallel_hz;
+static int parallel_matmul(const void*,const float*,float*,U,U,U);
+static int ap_available(void);
+void tp_matmul_q8_0(const void *w,const float *x,float *out,U m,U k){
+ quantize_x_q8_0(x,k);
+ if(inference_cores==2 && m>=2){
+  if(!parallel_matmul(w,x,out,m,k,parallel_hz)){msg("[FAIL] Inference AP job; power off VM.\r\n");for(;;)idle();}
+  parallel_jobs++;
+ }else matmul_q8_0_range(w,x,out,k,0,m);
+}
 void tp_gqa_attn(U base,U pos,U scale,U heads){gqa_attn_range(base,pos,scale,0,heads);}
 extern long long model_init(const void*,U,U);
 extern unsigned char g_ctx[];
@@ -189,6 +199,7 @@ extern U argmax_f32(const float *x,U n);
 static int finite_nonzero(const float *p,U n){
  int nonzero=0;for(U i=0;i<n;i++){union {float f;unsigned u;} x={p[i]};if((x.u&0x7f800000U)==0x7f800000U)return 0;if(x.u&0x7fffffffU)nonzero=1;}return nonzero;
 }
+static U forward_hash[4];
 static int forward_test(void){
  const U vocab=C(VOCAB_SIZE),seq=C(MAX_SEQ);float *logits=(float*)C(BUF_LOGITS);
  unsigned token=151644; /* Qwen3 IM_START */
@@ -208,7 +219,9 @@ static int forward_test(void){
    if(!finite_nonzero((float*)C(BUF_K_CACHE)+off,128)||!finite_nonzero((float*)C(BUF_V_CACHE)+off,128))return 0;
   }
   union {float f;unsigned u;} peak={logits[next]};
-  field("Logits FNV1a64: ",checksum((const unsigned char*)logits,vocab*4));
+  U hash=checksum((const unsigned char*)logits,vocab*4);
+  field("Logits FNV1a64: ",hash);
+  if(inference_cores==1)forward_hash[pos]=hash;else if(hash!=forward_hash[pos])return 0;
   field("Peak logit FP32 bits: ",peak.u);field("Next token: ",next);
   msg("[PASS] Forward logits argmax and KV cache\r\n");token=(unsigned)next;
  }
@@ -239,19 +252,24 @@ static void chat_loop(void){
  U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
  unsigned *generated=(unsigned*)C(BUF_GEN);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.4 | UEFI | single core\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /halt, /help)\r\n");
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.5 | UEFI | selectable cores (default 1)\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /cores, /halt, /help)\r\n");
  for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
  if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
+ if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")){
+  if(eq(line,"/cores 2")){if(!ap_available()||!parallel_hz){msg("[cores] AP unavailable\r\n");continue;}inference_cores=2;}
+  else if(eq(line,"/cores 1"))inference_cores=1;
+  msg("[cores] inference cores=");dec(inference_cores);msg("\r\n");continue;
+ }
  if(eq(line,"/mem")){field("Model bytes: ",C(MMAP_SIZE));field("Arena bytes: ",C(ARENA_SIZE));field("Allocator free bytes: ",free_bytes());msg("ctx=");dec(pos);put('/');dec(seq);msg("\r\n");continue;}
  if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
- if(eq(line,"/help")){msg("/clear /think /nothink /mem /trace /notrace /halt /help\r\n");continue;}
+ if(eq(line,"/help")){msg("/clear /think /nothink /mem /trace /notrace /cores /halt /help\r\n");continue;}
  if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
  U n=tok_build_chat_prompt(line,prompt,8192,0,think);if(!n||n+3>seq){msg("[chat] prompt too long\r\n");continue;}int valid=1;for(U i=0;i<n;i++)if(prompt[i]>=vocab)valid=0;if(!valid){msg("[chat] invalid token\r\n");continue;}
  if(pos&&pos+n+64>=seq){pos=0;msg("[chat] context full, resetting KV-cache\r\n");}
  if(trace){field("TRACE_START_POS: ",pos);field("TRACE_THINK: ",think);token_csv("PROMPT_TOKENS:",prompt,n);}
- U start=ticks();for(U i=0;i<n;i++)transformer_forward(prompt[i],pos++,i+1==n);U pre=ticks()-start;
+ U jobs_before=parallel_jobs;U start=ticks();for(U i=0;i<n;i++)transformer_forward(prompt[i],pos++,i+1==n);U pre=ticks()-start;
  if(trace)field("PREFILL_LOGITS_FNV1A64: ",checksum((const unsigned char*)logits,vocab*4));
  U next=argmax_f32(logits,vocab),gen=0,passes=0;start=ticks();
  while(gen<1024&&pos+2<seq&&next<vocab&&next!=C(EOS_1)&&next!=C(EOS_2)){
@@ -260,7 +278,7 @@ static void chat_loop(void){
  }
  U elapsed=ticks()-start;msg("\r\n");if(pos+2<seq){transformer_forward(151645,pos++,0);transformer_forward(198,pos++,0);}
  if(trace)token_csv("GEN_TOKENS:",generated,gen);
- stats("[asm-llm-os] prefill: ",n,n,pre,hz);msg("\r\n");stats("[asm-llm-os] decode : ",gen,passes,elapsed,hz);msg(" cores=1 ctx=");dec(pos);put('/');dec(seq);msg("\r\n");
+ stats("[asm-llm-os] prefill: ",n,n,pre,hz);msg("\r\n");stats("[asm-llm-os] decode : ",gen,passes,elapsed,hz);msg(" cores=");dec(inference_cores);msg(" ctx=");dec(pos);put('/');dec(seq);msg("\r\n");msg("[smp] parallel matmul jobs: ");dec(parallel_jobs-jobs_before);msg("\r\n");
  }
 }
 
@@ -283,6 +301,13 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(!parallel_test()){msg("[FAIL] Parallel matmul; power off VM.\r\n");goto halt;}
  if(!model_test(bi)){msg("[FAIL] Model initialization\r\n");goto halt;}
  if(!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
+ if(ap_available()){
+  parallel_hz=timer_hz();if(!parallel_hz)goto halt;
+  inference_cores=2;msg("[smp] Dual-core forward regression\r\n");
+  if(!forward_test()||!parallel_jobs){msg("[FAIL] Dual-core forward regression\r\n");goto halt;}
+  field("Dual-core forward jobs: ",parallel_jobs);msg("[PASS] Dual-core forward logits bitwise checksum comparison\r\n");
+  inference_cores=1;
+ }
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}

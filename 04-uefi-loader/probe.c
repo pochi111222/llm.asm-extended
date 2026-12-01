@@ -1,4 +1,4 @@
-/* v0.6.4: UEFI離脱試験。カーネルへの移行は次期。 */
+/* v0.6.5: UEFI離脱試験。カーネルへの移行は次期。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -115,7 +115,7 @@ static U load_kernel(BS *bs){
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v0.6.4 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v0.6.5 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=rd(0x3fd);
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -124,7 +124,7 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v0.6.4: send lowercase a to begin\r\n");
+ msg("v0.6.5: send lowercase a to begin\r\n");
  for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");

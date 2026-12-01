@@ -95,21 +95,28 @@ static int smp_probe(BOOTINFO *bi){
  * Each core writes disjoint output rows. No inference dispatch change. */
 static unsigned char mm_w[17][136] __attribute__((aligned(64)));
 static float mm_x[128] __attribute__((aligned(64))),mm_ref[17],mm_out[17];
+static int ap_available(void){return __atomic_load_n(&ap_state,__ATOMIC_ACQUIRE)==1;}
+/* Caller quantizes once; do not reuse scratch until AP completion. */
+static int parallel_matmul(const void *w,const float *x,float *out,U m,U k,U hz){
+ U mid=m/2;if(!hz||!ap_available()||!mid)return 0;
+  unsigned req=__atomic_load_n(&mailbox.request,__ATOMIC_RELAXED);
+  if(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req)return 0;
+  mailbox.op=3;mailbox.a=(U)w;mailbox.b=(U)x;mailbox.n=(U)out;mailbox.k=k;mailbox.r0=mid;mailbox.r1=m;
+  ++req;__atomic_store_n(&mailbox.request,req,__ATOMIC_RELEASE);
+  U start=ticks();matmul_q8_0_range(w,x,out,k,0,mid);
+  while(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req){if(ticks()-start>=hz*10)return 0;idle();}
+  if(mailbox.result!=1)return 0;
+ return 1;
+}
 static int parallel_test(void){
  if(__atomic_load_n(&ap_state,__ATOMIC_ACQUIRE)!=1){msg("[SKIP] Parallel matmul: no AP online\r\n");return 1;}
  U hz=timer_hz();if(!hz)return 0;
  for(unsigned trial=0;trial<32;trial++){
-  U m=2+trial%16,mid=m/2;
+  U m=2+trial%16;
   for(unsigned j=0;j<128;j++)mm_x[j]=(float)((int)((j+trial)%23)-11)/8.0f;
   for(unsigned i=0;i<17;i++){for(unsigned j=0;j<128;j++)mm_w[i][j]=(unsigned char)((int)((i*7+j*3+trial)%31)-15);for(unsigned j=128;j<136;j+=2){mm_w[i][j]=0;mm_w[i][j+1]=0x38;}mm_out[i]=123456.0f;}
   quantize_x_q8_0(mm_x,128);matmul_q8_0_range(mm_w,mm_x,mm_ref,128,0,m);
-  unsigned req=__atomic_load_n(&mailbox.request,__ATOMIC_RELAXED);
-  if(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req)return 0;
-  mailbox.op=3;mailbox.a=(U)mm_w;mailbox.b=(U)mm_x;mailbox.n=(U)mm_out;mailbox.k=128;mailbox.r0=mid;mailbox.r1=m;
-  ++req;__atomic_store_n(&mailbox.request,req,__ATOMIC_RELEASE);
-  U start=ticks();matmul_q8_0_range(mm_w,mm_x,mm_out,128,0,mid);
-  while(__atomic_load_n(&mailbox.done,__ATOMIC_ACQUIRE)!=req){if(ticks()-start>=hz*10)return 0;idle();}
-  if(mailbox.result!=1)return 0;
+  if(!parallel_matmul(mm_w,mm_x,mm_out,m,128,hz))return 0;
   for(U i=0;i<m;i++){union{float f;unsigned u;} a,b;a.f=mm_ref[i];b.f=mm_out[i];if(a.u!=b.u||(a.u&0x7f800000)==0x7f800000)return 0;}
   for(U i=m;i<17;i++)if(mm_out[i]!=123456.0f)return 0;
  }

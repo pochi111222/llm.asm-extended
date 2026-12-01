@@ -25,4 +25,4 @@ mcopy -i build/uefi/efiboot.img build/uefi/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i build/uefi/efiboot.img build/uefi/KERNEL.ELF ::/KERNEL.ELF
 mkdir -p build/uefi/iso
 cp build/uefi/efiboot.img build/uefi/iso/efiboot.img
-xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.6.4.iso build/uefi/iso
+xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.6.5.iso build/uefi/iso
