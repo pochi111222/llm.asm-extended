@@ -31,7 +31,13 @@ static void ap_worker(Mailbox *mb){
  unsigned last=0;
  for(;;){
   unsigned req=__atomic_load_n(&mb->request,__ATOMIC_ACQUIRE);
-  if(req==last){idle();continue;}
+  if(req==last){
+   /* Inactive APs back off without HLT/interrupt dependencies. */
+   unsigned active=__atomic_load_n(&active_cores,__ATOMIC_ACQUIRE);
+   unsigned slot=(unsigned)(mb-mailboxes);
+   if(slot+1>=active){for(unsigned i=0;i<64;i++)idle();}else idle();
+   continue;
+  }
   U result=0;
   if(mb->op==1)result=mb->a+mb->b;
   else if(mb->op==2){union {float f;unsigned u;} v;v.f=dot_f32_avx2((const float*)mb->a,(const float*)mb->b,mb->n);result=v.u;}
@@ -108,6 +114,7 @@ static int ap_available(void){return online_cores>1;}
 static int dispatch_ranges(unsigned op,U a,U b,U n,U k,U total,U hz){
  unsigned cores=inference_cores;if(cores>total)cores=(unsigned)total;
  if(!hz||cores<2||cores>online_cores)return 0;
+ publish_cores();
  unsigned req[3];
  for(unsigned i=0;i<cores-1;i++){
   Mailbox *mb=&mailboxes[i];req[i]=__atomic_load_n(&mb->request,__ATOMIC_RELAXED);
@@ -119,12 +126,16 @@ static int dispatch_ranges(unsigned op,U a,U b,U n,U k,U total,U hz){
   mb->r0=total*(i+1)/cores;mb->r1=total*(i+2)/cores;
   ++req[i];__atomic_store_n(&mb->request,req[i],__ATOMIC_RELEASE);
  }
+ U published=profiling?ticks():0;
  if(op==3)matmul_q8_0_range((const void*)a,(const float*)b,(float*)n,k,0,total/cores);
  else gqa_attn_range(a,b,n,0,total/cores);
+ U computed=profiling?ticks():0;
  for(unsigned i=0;i<cores-1;i++){
   Mailbox *mb=&mailboxes[i];while(__atomic_load_n(&mb->done,__ATOMIC_ACQUIRE)!=req[i]){if(ticks()-start>=hz*10)return 0;idle();}
   if(mb->result!=1)return 0;
- }return 1;
+ }
+ if(profiling){U end=ticks();Profile *p=&profiles[op==4];p->jobs++;p->publish+=published-start;p->compute+=computed-published;p->wait+=end-computed;p->total+=end-start;}
+ return 1;
 }
 static int parallel_matmul(const void *w,const float *x,float *out,U m,U k,U hz){return dispatch_ranges(3,(U)w,(U)x,(U)out,k,m,hz);}
 static int parallel_test(void){
