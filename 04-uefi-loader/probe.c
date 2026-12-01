@@ -1,4 +1,4 @@
-/* v0.6.8: UEFI離脱試験。カーネルへの移行は次期。 */
+/* v0.7.0: UEFI離脱試験。カーネルへの移行は次期。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -38,13 +38,39 @@ _Static_assert(__builtin_offsetof(BS,handle)==152,"handle ABI");
 _Static_assert(__builtin_offsetof(BS,locate)==312,"locate ABI");
 static U fileinfo[512];
 static U checksum(const unsigned char *p,U n){U h=14695981039346656037ULL;for(U i=0;i<n;i++)h=(h^p[i])*1099511628211ULL;return h;}
+/* Split format: MODEL.SPL contains one little-endian uint64 total size.
+ * M000.BIN ... M011.BIN hold consecutive 1 GiB chunks on the same volume. */
+#define PART_BYTES 0x40000000ULL
+static FILE *model_root;
+static U part_index,part_left;
+static int split_mode;
+static int file_size(FILE *f,U *bytes){U n=sizeof(fileinfo);S rc=f->getinfo(f,&fi_guid,&n,fileinfo);if(rc||n<24)return 0;*bytes=fileinfo[1];return 1;}
+static int open_part(FILE **f,U remaining){
+ C name[]=L"\\M000.BIN";U i=part_index;
+ if(i>=12)return 0;
+ name[2]='0'+i/100;name[3]='0'+(i/10)%10;name[4]='0'+i%10;
+ if(model_root->open(model_root,f,name,1,0))return 0;
+ U expected=remaining<PART_BYTES?remaining:PART_BYTES,n=0;
+ if(!file_size(*f,&n)||n!=expected){(*f)->close(*f);*f=0;return 0;}
+ part_left=n;field("Split part index: ",part_index++);field("Split part bytes: ",n);return 1;
+}
 static int load_model(BS *bs){
- P *handles=0; U count=0; FILE *f=0; S rc=bs->locate(2,&fs_guid,0,&count,&handles);
+ P *handles=0; U count=0; FILE *f=0; S rc=bs->locate(2,&fs_guid,0,&count,&handles);U bytes=0;
  if(rc){field("Locate filesystem status: ",rc);return 0;}
- for(U i=0;i<count;i++){FS *fs=0;FILE *root=0;if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;rc=root->open(root,&f,L"\\MODEL.ASMBIN",1,0);root->close(root);if(!rc)break;f=0;}
- bs->freepool(handles);if(!f){msg("MODEL.ASMBIN not found\r\n");return 0;}
- U n=sizeof(fileinfo);rc=f->getinfo(f,&fi_guid,&n,fileinfo);if(rc||n<24){f->close(f);return 0;}
- U bytes=fileinfo[1];field("Model file bytes: ",bytes);if(bytes<128||bytes>0x300000000ULL){f->close(f);return 0;}
+ for(U i=0;i<count;i++){
+  FS *fs=0;FILE *root=0;if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;
+  if(!root->open(root,&f,L"\\MODEL.SPL",1,0)){
+   U n=0,got=8;int ok=file_size(f,&n)&&n==8&&!f->read(f,&got,&bytes)&&got==8;f->close(f);f=0;
+   if(!ok){root->close(root);bs->freepool(handles);msg("Invalid MODEL.SPL\r\n");return 0;}
+   split_mode=1;model_root=root;break;
+  }
+  if(!root->open(root,&f,L"\\MODEL.ASMBIN",1,0)){model_root=root;break;}
+  root->close(root);f=0;
+ }
+ bs->freepool(handles);if(!model_root){msg("Model not found\r\n");return 0;}
+ if(!split_mode&&!file_size(f,&bytes)){f->close(f);model_root->close(model_root);return 0;}
+ field("Model file bytes: ",bytes);if(bytes<128||bytes>0x300000000ULL){if(f)f->close(f);model_root->close(model_root);return 0;}
+ if(split_mode){msg("[model] Split FAT32 input\r\n");if(!open_part(&f,bytes)){model_root->close(model_root);return 0;}}
  U pages=(bytes+4095)/4096, need=pages*4096, size=sizeof(buf),key=0,stride=0;unsigned ver=0;
  rc=bs->map(&size,buf,&key,&stride,&ver);if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){f->close(f);return 0;}
  U addr=0;for(U i=0;i<size;i+=stride){DESC *d=(DESC*)(buf+i);if(d->type!=7)continue;U start=d->phys,end=start+d->pages*4096;if(start<0x100000000ULL)start=0x100000000ULL;if(end>0x400000000ULL)end=0x400000000ULL;if(end>start&&end-start>=need){addr=start;break;}}
@@ -58,7 +84,8 @@ static int load_model(BS *bs){
  field("Bounce address: ",bounce);field("Read chunk bytes: ",chunk_max);
  U done=0, next=0x10000000ULL;
  while(done<bytes){
-  U chunk=bytes-done;if(chunk>chunk_max)chunk=chunk_max;
+  if(split_mode&&!part_left){f->close(f);f=0;if(!open_part(&f,bytes-done)){msg("[FAIL] Split part missing or wrong size\r\n");model_root->close(model_root);bs->freepages(bounce,chunk_max/4096);bs->freepages(addr,pages);return 0;}}
+  U chunk=bytes-done;if(chunk>chunk_max)chunk=chunk_max;if(split_mode&&chunk>part_left)chunk=part_left;
   U got=chunk;rc=f->read(f,&got,(P)bounce);
   if(rc||!got||got>chunk){
    msg("[FAIL] File Read\r\n");field("EFI status: ",rc);field("File offset: ",done);
@@ -70,11 +97,11 @@ static int load_model(BS *bs){
   volatile unsigned char *dst=(volatile unsigned char*)(addr+done);
   const unsigned char *src=(const unsigned char*)bounce;
   for(U j=0;j<got;j++)dst[j]=src[j];
-  done+=got;
+  done+=got;if(split_mode)part_left-=got;
   if(done>=next||done==bytes){field("Loaded bytes: ",done);while(next<=done)next+=0x10000000ULL;}
  }
  rc=bs->freepages(bounce,chunk_max/4096);if(rc){field("Bounce FreePages status: ",rc);f->close(f);bs->freepages(addr,pages);return 0;}
- f->close(f);unsigned *h=(unsigned*)addr;U *q=(U*)addr;
+ f->close(f);model_root->close(model_root);if(split_mode)msg("[PASS] Split model reassembled\r\n");unsigned *h=(unsigned*)addr;U *q=(U*)addr;
  if(h[0]!=0x4c4d5341||(h[1]!=1&&h[1]!=2)||q[13]!=bytes||q[8]<128||q[8]>=q[9]||q[9]>=q[10]||q[10]>=q[12]||q[12]>=bytes){msg("Invalid ASMBIN header\r\n");return 0;}
  info.model_address=addr;info.model_bytes=bytes;info.model_checksum=checksum((const unsigned char*)addr,bytes);field("Model FNV1a64: ",info.model_checksum);msg("[PASS] Model loaded and header checked\r\n");return 1;
 }
@@ -115,7 +142,7 @@ static U load_kernel(BS *bs){
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v0.6.8 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v0.7.0 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=rd(0x3fd);
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -124,7 +151,7 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v0.6.8: send lowercase a to begin\r\n");
+ msg("v0.7.0: send lowercase a to begin\r\n");
  for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");

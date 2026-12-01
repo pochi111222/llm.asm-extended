@@ -1,0 +1,4 @@
+# v0.7.0 — split FAT32 model transport
+MODEL.SPL is an 8-byte little-endian total length. M000.BIN through M011.BIN contain consecutive 1 GiB parts (last may be shorter). Loader checks each length, reassembles into contiguous high RAM and retains existing header and FNV checks. Legacy MODEL.ASMBIN remains supported. Attach only one model disk to avoid volume selection ambiguity.
+
+This milestone removes the per-file FAT32 limit, not the contiguous RAM requirement or the kernel's fixed 1.7B model shape. Actual >4 GiB load and inference are not verified. Test existing model first. Use `bash 04-uefi-loader/make-split-model-disk.sh` and `bash 04-uefi-loader/build.sh`. Copy ISO and VMDK to Windows, verify SHA256 after copying. Keep old disk detached, not deleted. Expected model FNV1a64 0x9211CD97A9DF4B7C. Run one 4-core trace regression (775 tokens, ctx800). C and EFI link checked; NASM and disk utilities unavailable in development environment.
