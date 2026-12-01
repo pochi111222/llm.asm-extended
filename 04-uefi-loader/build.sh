@@ -7,7 +7,9 @@ clang --target=x86_64-pc-windows-msvc -c 04-uefi-loader/handoff.S -o build/uefi/
 lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib /machine:x64 /out:build/uefi/BOOTX64.EFI build/uefi/probe.obj build/uefi/handoff.obj
 clang --target=x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-avx -O2 -c 04-uefi-loader/kernel.c -o build/uefi/kernel.o
 clang --target=x86_64-unknown-none-elf -c 04-uefi-loader/kernel_entry.S -o build/uefi/kernel_entry.o
-ld.lld -T 04-uefi-loader/kernel.ld -o build/uefi/KERNEL.ELF build/uefi/kernel.o build/uefi/kernel_entry.o
+nasm -f elf64 -DFAST_Q8=1 shared/matmul.asm -o build/uefi/matmul.o
+clang --target=x86_64-unknown-none-elf -c 04-uefi-loader/cpu_test.S -o build/uefi/cpu_test.o
+ld.lld -T 04-uefi-loader/kernel.ld -o build/uefi/KERNEL.ELF build/uefi/kernel.o build/uefi/kernel_entry.o build/uefi/matmul.o build/uefi/cpu_test.o
 file build/uefi/BOOTX64.EFI build/uefi/KERNEL.ELF
 # FAT EFI boot image, then El Torito UEFI ISO
 rm -f build/uefi/efiboot.img
@@ -18,4 +20,4 @@ mcopy -i build/uefi/efiboot.img build/uefi/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i build/uefi/efiboot.img build/uefi/KERNEL.ELF ::/KERNEL.ELF
 mkdir -p build/uefi/iso
 cp build/uefi/efiboot.img build/uefi/iso/efiboot.img
-xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.5.6.iso build/uefi/iso
+xorriso -as mkisofs -R -e efiboot.img -no-emul-boot -o build/uefi/asm-llm-ext-v0.5.7.iso build/uefi/iso

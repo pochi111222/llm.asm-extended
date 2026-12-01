@@ -109,6 +109,41 @@ static int allocator_test(void){
  msg("[PASS] OOM and invalid request\r\n");
  field("Allocator free after tests: ",remaining);return 1;
 }
+/* SysV ABI: existing NASM inference primitives and allocator contract. */
+void *sys_mmap_anon(U n){if(n>~0ULL-63)return (void*)~0ULL;void *p=allocate((n+63)&~63ULL,64);return p?p:(void*)~0ULL;}
+U sys_munmap(void *p,U n){(void)p;(void)n;return 0;}
+extern float dot_f32_avx2(const float*,const float*,U);
+extern void matmul_set_fp16(U);
+extern void dequant_row_q8_0(const void*,float*,U);
+extern unsigned cpu_vector_test(void);
+static void cpuid(unsigned leaf,unsigned sub,unsigned *a,unsigned *b,unsigned *c,unsigned *d){__asm__ volatile("cpuid":"=a"(*a),"=b"(*b),"=c"(*c),"=d"(*d):"a"(leaf),"c"(sub));}
+static int cpu_init(void){
+ unsigned a,b,c,d;cpuid(0,0,&a,&b,&c,&d);if(a<13)return 0;
+ cpuid(1,0,&a,&b,&c,&d);field("CPUID.1 ECX: ",c);field("CPUID.1 EDX: ",d);
+ if((d&0x07000001U)!=0x07000001U||(c&0x34001000U)!=0x34001000U)return 0;
+ cpuid(7,0,&a,&b,&c,&d);field("CPUID.7 EBX: ",b);if(!(b&32))return 0;
+ cpuid(13,0,&a,&b,&c,&d);if((a&7)!=7)return 0;
+ U cr0,cr4;__asm__ volatile("mov %%cr0,%0; mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
+ cr0=(cr0&~12ULL)|2|32;cr4|=(1ULL<<9)|(1ULL<<10)|(1ULL<<18);
+ __asm__ volatile("mov %0,%%cr0; mov %1,%%cr4"::"r"(cr0),"r"(cr4):"memory");
+ __asm__ volatile("xsetbv"::"a"(7),"d"(0),"c"(0):"memory");
+ __asm__ volatile("xgetbv":"=a"(a),"=d"(d):"c"(0));field("XCR0: ",((U)d<<32)|a);if(a!=7||d)return 0;
+ unsigned mxcsr=0x1f80;__asm__ volatile("fninit; ldmxcsr %0"::"m"(mxcsr):"memory");
+ if(!cpu_vector_test())return 0;msg("[PASS] SSE2 AVX AVX2 FMA F16C execution\r\n");return 1;
+}
+static int runtime_test(void){
+ float *p=sys_mmap_anon(4096);if((U)p==~0ULL||((U)p&63))return 0;
+ for(unsigned i=0;i<1024;i++)if(p[i]!=0)return 0;
+ for(unsigned i=0;i<32;i++){p[i]=2;p[32+i]=3;}
+ if(dot_f32_avx2(p,p+32,32)!=192.0f)return 0;
+ msg("[PASS] Original NASM dot_f32_avx2\r\n");
+ unsigned char *row=(unsigned char*)(p+64);for(unsigned i=0;i<32;i++)row[i]=2;row[32]=0;row[33]=0x38;
+ matmul_set_fp16(1);dequant_row_q8_0(row,p+80,32);
+ for(unsigned i=0;i<32;i++)if(p[80+i]!=1.0f)return 0;
+ msg("[PASS] Original NASM Q8_0 FP16 dequant\r\n");
+ if(sys_mmap_anon(0)!=(void*)~0ULL||sys_mmap_anon(LIMIT)!=(void*)~0ULL)return 0;
+ field("Runtime allocation: ",(U)p);msg("[PASS] SysV allocator bridge\r\n");return 1;
+}
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
@@ -121,6 +156,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] Kernel BootInfo map\r\n");
  if(!allocator_init(bi)||!allocator_test()){msg("[FAIL] Allocator self-test\r\n");goto halt;}
  msg("[PASS] Multi-region allocator\r\n");
+ if(!cpu_init()||!runtime_test()){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}

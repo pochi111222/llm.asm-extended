@@ -1,0 +1,2 @@
+# v0.5.7
+CPU feature checks, CR0/CR4/XCR0 initialization, SSE2/AVX2/FMA/F16C smoke tests, original shared/matmul.asm (FAST_Q8=1) dot and FP16 dequant tests, SysV allocator bridge (64-byte alignment, -1 on failure, no-op munmap). Existing EFI handoff remains Microsoft ABI. Requires NASM already used by BIOS build. No transformer/tokenizer integration yet. Interrupts remain disabled; existing exception handler uses FXSAVE, not full XSAVE. No recovery from unexpected exceptions. Single core only. Build with bash 04-uefi-loader/build.sh. Model disk unchanged.
