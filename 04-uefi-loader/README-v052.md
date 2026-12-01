@@ -1,0 +1,2 @@
+# v0.5.2 モデルロード試験
+既存のUEFI起動ISOとは別に、FAT32のモデル専用VMDKを作成する。VMwareに既存ディスクとして追加する。モデルは変更しない。UEFIの全Simple File Systemを列挙し、ルートのMODEL.ASMBINを開く。高位の連続Conventional RAMをAllocateAddressでEfiLoaderDataとして予約する。16MiB単位で読み、ASMBINの基本ヘッダーとファイルサイズを確認し、全バイトのFNV-1a 64bitを離脱前後で比較する。これは暗号学的な真正性検証ではない。FAT32の単一ファイル上限は4GiB未満。次期に分割ファイル等を検討する。既存BIOSカーネルは未変更。失敗時はVMを電源OFFする。モデルディスク作成スクリプトはbuild/uefi内の同名raw/VMDKを上書きするのでVM停止中に実行する。

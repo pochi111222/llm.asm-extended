@@ -1,4 +1,4 @@
-/* v0.5.1a: UEFI離脱試験。カーネルへの移行は次期。 */
+/* v0.5.3: UEFI離脱試験。カーネルへの移行は次期。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -8,7 +8,7 @@ typedef struct { U sig; unsigned rev,size,crc,res; } HDR;
 typedef struct OUT OUT;
 struct OUT { P reset; S (EFIAPI *print)(OUT*,C*); };
 typedef struct { HDR h; P vendor; unsigned revision; P cinhandle,cin,cout_handle; OUT *out; P errhandle,err,runtime; struct BS *bs; } ST;
-typedef struct BS { HDR h; P raise,restore,allocpages,freepages; S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool,freepool; P before_exit[19]; S (EFIAPI *exit_boot)(P,U); } BS;
+typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P after_exit[9]; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 static unsigned char buf[262144] __attribute__((aligned(8)));
 static OUT *out;
@@ -25,9 +25,93 @@ static void put(char c){for(unsigned i=0;i<1000000;i++)if(rd(0x3fd)&0x20){wr(0x3
 static void msg(const char *s){while(*s)put(*s++);}
 static void hx(U x){msg("0x");for(int i=60;i>=0;i-=4)put("0123456789ABCDEF"[(x>>i)&15]);}
 static void field(const char *s,U x){msg(s);hx(x);msg("\r\n");}
+/* UEFIファイルシステムを列挙し、専用モデルディスクを探す。 */
+typedef struct { unsigned a; unsigned short b,c; unsigned char d[8]; } GUID;
+static GUID fs_guid={0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+static GUID fi_guid={0x09576e92,0x6d3f,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
+typedef struct FILE FILE;
+struct FILE { U rev; S (EFIAPI *open)(FILE*,FILE**,C*,U,U); S (EFIAPI *close)(FILE*); P del; S (EFIAPI *read)(FILE*,U*,P); P write,getpos,setpos; S (EFIAPI *getinfo)(FILE*,P,U*,P); };
+typedef struct FS FS;
+struct FS { U rev; S (EFIAPI *root)(FS*,FILE**); };
+_Static_assert(__builtin_offsetof(BS,handle)==152,"handle ABI");
+_Static_assert(__builtin_offsetof(BS,locate)==312,"locate ABI");
+static U fileinfo[512];
+static U checksum(const unsigned char *p,U n){U h=14695981039346656037ULL;for(U i=0;i<n;i++)h=(h^p[i])*1099511628211ULL;return h;}
+static int load_model(BS *bs){
+ P *handles=0; U count=0; FILE *f=0; S rc=bs->locate(2,&fs_guid,0,&count,&handles);
+ if(rc){field("Locate filesystem status: ",rc);return 0;}
+ for(U i=0;i<count;i++){FS *fs=0;FILE *root=0;if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;rc=root->open(root,&f,L"\\MODEL.ASMBIN",1,0);root->close(root);if(!rc)break;f=0;}
+ bs->freepool(handles);if(!f){msg("MODEL.ASMBIN not found\r\n");return 0;}
+ U n=sizeof(fileinfo);rc=f->getinfo(f,&fi_guid,&n,fileinfo);if(rc||n<24){f->close(f);return 0;}
+ U bytes=fileinfo[1];field("Model file bytes: ",bytes);if(bytes<128||bytes>0x300000000ULL){f->close(f);return 0;}
+ U pages=(bytes+4095)/4096, need=pages*4096, size=sizeof(buf),key=0,stride=0;unsigned ver=0;
+ rc=bs->map(&size,buf,&key,&stride,&ver);if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){f->close(f);return 0;}
+ U addr=0;for(U i=0;i<size;i+=stride){DESC *d=(DESC*)(buf+i);if(d->type!=7)continue;U start=d->phys,end=start+d->pages*4096;if(start<0x100000000ULL)start=0x100000000ULL;if(end>0x400000000ULL)end=0x400000000ULL;if(end>start&&end-start>=need){addr=start;break;}}
+ if(!addr){msg("No contiguous high RAM for model\r\n");f->close(f);return 0;}
+ rc=bs->allocpages(2,2,pages,&addr);if(rc){field("AllocatePages status: ",rc);f->close(f);return 0;}
+ /* 低位RAMの中間バッファを使用し、ファームウェアへの高位ポインタ渡しを避ける。 */
+ field("Model address: ",addr);
+ U bounce=0xffffffffULL; const U chunk_max=0x100000ULL;
+ rc=bs->allocpages(1,2,chunk_max/4096,&bounce);
+ if(rc){field("Bounce AllocatePages status: ",rc);f->close(f);bs->freepages(addr,pages);return 0;}
+ field("Bounce address: ",bounce);field("Read chunk bytes: ",chunk_max);
+ U done=0, next=0x10000000ULL;
+ while(done<bytes){
+  U chunk=bytes-done;if(chunk>chunk_max)chunk=chunk_max;
+  U got=chunk;rc=f->read(f,&got,(P)bounce);
+  if(rc||!got||got>chunk){
+   msg("[FAIL] File Read\r\n");field("EFI status: ",rc);field("File offset: ",done);
+   field("Requested bytes: ",chunk);field("Actual bytes: ",got);
+   field("Read buffer address: ",bounce);field("Destination address: ",addr+done);
+   f->close(f);bs->freepages(bounce,chunk_max/4096);bs->freepages(addr,pages);return 0;
+  }
+  /* volatile により外部 memcpy ランタイムへの依存を避ける。 */
+  volatile unsigned char *dst=(volatile unsigned char*)(addr+done);
+  const unsigned char *src=(const unsigned char*)bounce;
+  for(U j=0;j<got;j++)dst[j]=src[j];
+  done+=got;
+  if(done>=next||done==bytes){field("Loaded bytes: ",done);while(next<=done)next+=0x10000000ULL;}
+ }
+ rc=bs->freepages(bounce,chunk_max/4096);if(rc){field("Bounce FreePages status: ",rc);f->close(f);bs->freepages(addr,pages);return 0;}
+ f->close(f);unsigned *h=(unsigned*)addr;U *q=(U*)addr;
+ if(h[0]!=0x4c4d5341||(h[1]!=1&&h[1]!=2)||q[13]!=bytes||q[8]<128||q[8]>=q[9]||q[9]>=q[10]||q[10]>=q[12]||q[12]>=bytes){msg("Invalid ASMBIN header\r\n");return 0;}
+ info.model_address=addr;info.model_bytes=bytes;info.model_checksum=checksum((const unsigned char*)addr,bytes);field("Model FNV1a64: ",info.model_checksum);msg("[PASS] Model loaded and header checked\r\n");return 1;
+}
+/* 独立ページテーブルとスタック。UEFI LoaderDataとして予約する。 */
+extern void EFIAPI kernel_enter(U cr3,U stack,BOOTINFO *bi) __attribute__((noreturn));
+static U tables, stack_base;
+static int prepare_kernel(BS *bs){
+ tables=0xffffffffULL; stack_base=0xffffffffULL;
+ if(bs->allocpages(1,2,18,&tables))return 0;
+ if(bs->allocpages(1,2,16,&stack_base))return 0;
+ volatile U *t=(volatile U*)tables;
+ for(U i=0;i<18*512;i++)t[i]=0;
+ t[0]=(tables+4096)|3;
+ for(U i=0;i<16;i++){
+  t[512+i]=(tables+(2+i)*4096)|3;
+  for(U j=0;j<512;j++)t[(2+i)*512+j]=((i*512+j)*0x200000ULL)|0x83;
+ }
+ field("Kernel CR3 prepared: ",tables);field("Kernel stack base: ",stack_base);
+ return 1;
+}
+/* 新しいスタック上で実行する診断カーネル。 */
+void EFIAPI kernel_main(BOOTINFO *bi){
+ U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
+ msg("[6] Independent kernel entered\r\n");field("Kernel CR3: ",cr3);field("Kernel RSP: ",rsp);
+ if(cr3!=tables||rsp<stack_base||rsp>=stack_base+65536||bi!=&info||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=2||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
+ msg("[PASS] Independent CR3 and stack\r\n");
+ if(bi->descriptor_bytes<sizeof(DESC)||bi->map_bytes>sizeof(buf)||bi->map_bytes%bi->descriptor_bytes||bi->map_address!=(U)buf){msg("[FAIL] BootInfo map\r\n");goto halt;}
+ U high=0;for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){DESC *d=(DESC*)(bi->map_address+i);if(d->type==7){U end=d->phys+d->pages*4096;if(end>0x100000000ULL)high+=end-(d->phys>0x100000000ULL?d->phys:0x100000000ULL);}}
+ field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] Kernel BootInfo map\r\n");
+ field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
+ U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
+ if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
+ msg("[PASS] Kernel model checksum\r\n[DONE] Power off VM.\r\n");
+ halt: for(;;)idle();
+}
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v0.5.1a UEFI exit probe\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v0.5.3 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=rd(0x3fd);
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -36,17 +120,23 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v0.5.1a: send lowercase a to begin\r\n");
+ msg("v0.5.3: send lowercase a to begin\r\n");
  for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
- say(L"[4] Received a; acquiring final map and exiting\r\n");
+ say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");
+ if(!load_model(bs)){msg("[FAIL] Model load; power off VM.\r\n");goto stop;}
+ /* 16GiB identity mapの範囲内にローダー全体があることを確認する。 */
+ if((U)buf+sizeof(buf)>0x400000000ULL||(U)&info+sizeof(info)>0x400000000ULL||(U)kernel_main>=0x400000000ULL||(U)kernel_enter>=0x400000000ULL){msg("[FAIL] Loader outside identity map\r\n");goto stop;}
+ U cr4;__asm__ volatile("mov %%cr4,%0":"=r"(cr4));
+ if(cr4&(1ULL<<12)){msg("[FAIL] Five-level paging unsupported\r\n");goto stop;}
+ if(!prepare_kernel(bs)){msg("[FAIL] Kernel allocation\r\n");goto stop;}
  S rc=0; unsigned ver=0; U size,key,stride;
  /* 最終マップ取得から離脱まで、他のUEFIサービスを呼ばない。 */
  for(unsigned attempt=0;attempt<8;attempt++){
   size=sizeof(buf);key=0;stride=0;
   rc=bs->map(&size,buf,&key,&stride,&ver);
   if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){msg("GetMemoryMap failed\r\n");field("status: ",rc);goto stop;}
-  info.magic=0x4c4c4d424f4f5431ULL;info.version=1;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
+  info.magic=0x4c4c4d424f4f5431ULL;info.version=2;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
   msg("[5] Final map acquired; calling ExitBootServices\r\n");
   rc=bs->exit_boot(image,key);
   if(!rc)goto exited;
@@ -54,12 +144,12 @@ S EFIAPI efi_main(P image, ST *st){
  }
  msg("ExitBootServices failed\r\n");field("status: ",rc);goto stop;
  exited:
- /* ここから先はUEFIサービスを一切使用しない。現行ページテーブル・スタックを維持。 */
+ /* ここから先はUEFIサービスを一切使用しない。独自ページテーブル・スタックへ移行する。 */
  __asm__ volatile("cli" ::: "memory");
  msg("[PASS] ExitBootServices\r\n");
- field("BootInfo address: ",(U)&info);field("Magic: ",info.magic);field("Version: ",info.version);field("Map address: ",info.map_address);field("Map bytes: ",info.map_bytes);field("Descriptor bytes: ",info.descriptor_bytes);field("Descriptor version: ",info.descriptor_version);
- U high=0;for(U i=0;i<info.map_bytes;i+=info.descriptor_bytes){DESC *d=(DESC*)(info.map_address+i);if(d->type!=7)continue;U end=d->phys+d->pages*4096;if(end>0x100000000ULL){U start=d->phys>0x100000000ULL?d->phys:0x100000000ULL;high+=end-start;}msg("Conventional RAM: ");hx(d->phys);msg(" - ");hx(end);msg("\r\n");}
- field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] BootInfo map read after exit\r\n[DONE] Power off VM.\r\n");
+ field("BootInfo address: ",(U)&info);
+ msg("Switching CR3 and stack\r\n");
+ kernel_enter(tables,stack_base+65536,&info);
  stop: /* 診断終了後は意図的な HLT を避け、停止警告との混同を防ぐ。 */
  for(;;)idle();
 }
