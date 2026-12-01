@@ -1,4 +1,4 @@
-/* v0.5.4: UEFI離脱試験。カーネルへの移行は次期。 */
+/* v0.5.5: UEFI離脱試験。カーネルへの移行は次期。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -78,7 +78,7 @@ static int load_model(BS *bs){
  info.model_address=addr;info.model_bytes=bytes;info.model_checksum=checksum((const unsigned char*)addr,bytes);field("Model FNV1a64: ",info.model_checksum);msg("[PASS] Model loaded and header checked\r\n");return 1;
 }
 /* 独立ページテーブルとスタック。UEFI LoaderDataとして予約する。 */
-extern void EFIAPI kernel_enter(U cr3,U stack,BOOTINFO *bi) __attribute__((noreturn));
+extern void EFIAPI kernel_enter(U cr3,U stack,BOOTINFO *bi,U entry) __attribute__((noreturn));
 static U tables, stack_base;
 static int prepare_kernel(BS *bs){
  tables=0xffffffffULL; stack_base=0xffffffffULL;
@@ -94,56 +94,27 @@ static int prepare_kernel(BS *bs){
  field("Kernel CR3 prepared: ",tables);field("Kernel stack base: ",stack_base);
  return 1;
 }
-/* 独自 GDT/IDT。割り込みは無効のまま、同期例外のみ試験する。 */
-typedef struct __attribute__((packed)) { unsigned short limit; U base; } DTR;
-typedef struct __attribute__((packed)) { unsigned short lo,sel; unsigned char ist,attr; unsigned short mid; unsigned hi,zero; } GATE;
-static U gdt[3]={0,0x00af9a000000ffffULL,0x00cf92000000ffffULL};
-static GATE idt[256] __attribute__((aligned(16)));
-extern U exception_vectors[256];
-extern void EFIAPI install_tables(DTR*,DTR*);
-extern void EFIAPI test_ud(void), test_bp(void);
-extern char ud_fault,ud_resume,bp_resume;
-static volatile unsigned test_state,seen_ud,seen_bp;
-/* frame: vector,error,RIP,CS,RFLAGS,RSP,SS (64bit CPU frame). */
-void EFIAPI exception_dispatch(U *f){
- U v=f[0];field("Exception vector: ",v);field("Error code: ",f[1]);field("RIP: ",f[2]);
- if(v==14){U cr2;__asm__ volatile("mov %%cr2,%0":"=r"(cr2));field("CR2: ",cr2);}
- if(v==6&&test_state==1&&f[2]==(U)&ud_fault){seen_ud=1;f[2]=(U)&ud_resume;return;}
- if(v==3&&test_state==2&&f[2]==(U)&bp_resume){seen_bp=1;return;}
- msg("[FATAL] Unexpected exception; power off VM.\r\n");for(;;)idle();
-}
-static int exception_init(void){
- U cr0,cr4;__asm__ volatile("mov %%cr0,%0; mov %%cr4,%1":"=r"(cr0),"=r"(cr4));
- if((cr0&12)||!(cr4&512)){msg("[FAIL] FXSAVE prerequisites\r\n");return 0;}
- for(unsigned i=0;i<256;i++){U a=exception_vectors[i];idt[i]=(GATE){(unsigned short)a,8,0,0x8e,(unsigned short)(a>>16),(unsigned)(a>>32),0};}
- DTR gd={sizeof(gdt)-1,(U)gdt},id={sizeof(idt)-1,(U)idt},actual_gd,actual_id;
- install_tables(&gd,&id);
- unsigned short cs,ds,ss;__asm__ volatile("sgdt %0; sidt %1; mov %%cs,%2; mov %%ds,%3; mov %%ss,%4":"=m"(actual_gd),"=m"(actual_id),"=r"(cs),"=r"(ds),"=r"(ss));
- field("GDTR base: ",actual_gd.base);field("IDTR base: ",actual_id.base);field("CS: ",cs);field("DS: ",ds);field("SS: ",ss);
- if(actual_gd.base!=gd.base||actual_gd.limit!=gd.limit||actual_id.base!=id.base||actual_id.limit!=id.limit||cs!=8||ds!=16||ss!=16)return 0;
- msg("[PASS] Independent GDT and IDT\r\n");
- test_state=1;test_ud();test_state=0;if(!seen_ud)return 0;msg("[PASS] UD exception recovered\r\n");
- test_state=2;test_bp();test_state=0;if(!seen_bp)return 0;msg("[PASS] BP exception recovered\r\n");return 1;
-}
-/* 新しいスタック上で実行する診断カーネル。 */
-void EFIAPI kernel_main(BOOTINFO *bi){
- U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
- msg("[6] Independent kernel entered\r\n");field("Kernel CR3: ",cr3);field("Kernel RSP: ",rsp);
- if(cr3!=tables||rsp<stack_base||rsp>=stack_base+65536||bi!=&info||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=2||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
- msg("[PASS] Independent CR3 and stack\r\n");
- if(!exception_init()){msg("[FAIL] Exception self-test\r\n");goto halt;}
- if(bi->descriptor_bytes<sizeof(DESC)||bi->map_bytes>sizeof(buf)||bi->map_bytes%bi->descriptor_bytes||bi->map_address!=(U)buf){msg("[FAIL] BootInfo map\r\n");goto halt;}
- U high=0;for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){DESC *d=(DESC*)(bi->map_address+i);if(d->type==7){U end=d->phys+d->pages*4096;if(end>0x100000000ULL)high+=end-(d->phys>0x100000000ULL?d->phys:0x100000000ULL);}}
- field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] Kernel BootInfo map\r\n");
- field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
- U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
- if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
- msg("[PASS] Kernel model checksum\r\n[DONE] Power off VM.\r\n");
- halt: for(;;)idle();
+/* 固定物理アドレスの ELF64 ET_EXEC。単一 PT_LOAD のみ許可。 */
+typedef struct { unsigned char ident[16]; unsigned short type,machine; unsigned version; U entry,phoff,shoff; unsigned flags; unsigned short ehsize,phentsize,phnum,shentsize,shnum,shstrndx; } EH;
+typedef struct { unsigned type,flags; U offset,vaddr,paddr,filesz,memsz,align; } PH;
+static unsigned char elf[262144] __attribute__((aligned(8)));
+static U load_kernel(BS *bs){
+ P *handles=0; U count=0; FILE *f=0;
+ if(bs->locate(2,&fs_guid,0,&count,&handles))return 0;
+ for(U i=0;i<count;i++){FS *fs=0;FILE *root=0;if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue; S rc=root->open(root,&f,L"\\KERNEL.ELF",1,0);root->close(root);if(!rc)break;f=0;}
+ bs->freepool(handles);if(!f)return 0;
+ U n=sizeof(fileinfo);if(f->getinfo(f,&fi_guid,&n,fileinfo)||n<24){f->close(f);return 0;}
+ U bytes=fileinfo[1];if(bytes<sizeof(EH)||bytes>sizeof(elf)){f->close(f);return 0;}
+ U done=0;while(done<bytes){U got=bytes-done;if(f->read(f,&got,elf+done)||!got||got>bytes-done){f->close(f);return 0;}done+=got;}f->close(f);
+ EH *h=(EH*)elf;if(*(unsigned*)elf!=0x464c457f||h->ident[4]!=2||h->ident[5]!=1||h->ident[6]!=1||h->type!=2||h->machine!=62||h->version!=1||h->ehsize!=sizeof(EH)||h->phentsize!=sizeof(PH)||h->phnum!=1||h->phoff>bytes-sizeof(PH))return 0;
+ PH *p=(PH*)(elf+h->phoff);if(p->type!=1||!(p->flags&1)||p->vaddr!=p->paddr||p->paddr!=0x2000000||!p->memsz||p->memsz>0x200000||p->filesz>p->memsz||p->offset>bytes||p->filesz>bytes-p->offset||h->entry<p->vaddr||h->entry-p->vaddr>=p->filesz)return 0;
+ U addr=p->paddr,pages=(p->memsz+4095)/4096; S rc=bs->allocpages(2,2,pages,&addr);if(rc){field("ELF AllocatePages status: ",rc);return 0;}
+ volatile unsigned char *dst=(volatile unsigned char*)addr;for(U i=0;i<pages*4096;i++)dst[i]=0;for(U i=0;i<p->filesz;i++)dst[i]=elf[p->offset+i];
+ field("ELF load address: ",addr);field("ELF entry: ",h->entry);msg("[PASS] ELF kernel loaded\r\n");return h->entry;
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v0.5.4 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v0.5.5 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=rd(0x3fd);
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -152,23 +123,25 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v0.5.4: send lowercase a to begin\r\n");
+ msg("v0.5.5: send lowercase a to begin\r\n");
  for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");
  if(!load_model(bs)){msg("[FAIL] Model load; power off VM.\r\n");goto stop;}
  /* 16GiB identity mapの範囲内にローダー全体があることを確認する。 */
- if((U)buf+sizeof(buf)>0x400000000ULL||(U)&info+sizeof(info)>0x400000000ULL||(U)kernel_main>=0x400000000ULL||(U)kernel_enter>=0x400000000ULL){msg("[FAIL] Loader outside identity map\r\n");goto stop;}
+ if((U)buf+sizeof(buf)>0x400000000ULL||(U)&info+sizeof(info)>0x400000000ULL||(U)kernel_enter>=0x400000000ULL){msg("[FAIL] Loader outside identity map\r\n");goto stop;}
  U cr4;__asm__ volatile("mov %%cr4,%0":"=r"(cr4));
  if(cr4&(1ULL<<12)){msg("[FAIL] Five-level paging unsupported\r\n");goto stop;}
  if(!prepare_kernel(bs)){msg("[FAIL] Kernel allocation\r\n");goto stop;}
+ U entry=load_kernel(bs); if(!entry){msg("[FAIL] ELF load\r\n");goto stop;}
+ info.kernel_cr3=tables;info.stack_base=stack_base;
  S rc=0; unsigned ver=0; U size,key,stride;
  /* 最終マップ取得から離脱まで、他のUEFIサービスを呼ばない。 */
  for(unsigned attempt=0;attempt<8;attempt++){
   size=sizeof(buf);key=0;stride=0;
   rc=bs->map(&size,buf,&key,&stride,&ver);
   if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){msg("GetMemoryMap failed\r\n");field("status: ",rc);goto stop;}
-  info.magic=0x4c4c4d424f4f5431ULL;info.version=2;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
+  info.magic=0x4c4c4d424f4f5431ULL;info.version=3;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
   msg("[5] Final map acquired; calling ExitBootServices\r\n");
   rc=bs->exit_boot(image,key);
   if(!rc)goto exited;
@@ -181,7 +154,7 @@ S EFIAPI efi_main(P image, ST *st){
  msg("[PASS] ExitBootServices\r\n");
  field("BootInfo address: ",(U)&info);
  msg("Switching CR3 and stack\r\n");
- kernel_enter(tables,stack_base+65536,&info);
+ kernel_enter(tables,stack_base+65536,&info,entry);
  stop: /* 診断終了後は意図的な HLT を避け、停止警告との混同を防ぐ。 */
  for(;;)idle();
 }
