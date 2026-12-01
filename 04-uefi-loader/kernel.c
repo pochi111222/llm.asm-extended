@@ -144,6 +144,45 @@ static int runtime_test(void){
  if(sys_mmap_anon(0)!=(void*)~0ULL||sys_mmap_anon(LIMIT)!=(void*)~0ULL)return 0;
  field("Runtime allocation: ",(U)p);msg("[PASS] SysV allocator bridge\r\n");return 1;
 }
+/* Existing transformer uses SysV ABI. Single-core dispatch, same as BIOS BSP path. */
+extern void quantize_x_q8_0(const float*,U);
+extern void matmul_q8_0_range(const void*,const float*,float*,U,U,U);
+extern void gqa_attn_range(U,U,U,U,U);
+void tp_matmul_q8_0(const void *w,const float *x,float *out,U m,U k){quantize_x_q8_0(x,k);matmul_q8_0_range(w,x,out,k,0,m);}
+void tp_gqa_attn(U base,U pos,U scale,U heads){gqa_attn_range(base,pos,scale,0,heads);}
+extern long long model_init(const void*,U,U);
+extern unsigned char g_ctx[];
+/* Offsets are generated from the actual NASM constants at build time. */
+#include "ctx_offsets.h"
+static U get64(const void *p,unsigned off){const unsigned char *b=(const unsigned char*)p+off;U v=0;for(unsigned i=0;i<8;i++)v|=(U)b[i]<<(8*i);return v;}
+static unsigned get32(const void *p,unsigned off){const unsigned char *b=(const unsigned char*)p+off;return (unsigned)b[0]|((unsigned)b[1]<<8)|((unsigned)b[2]<<16)|((unsigned)b[3]<<24);}
+#define H(x) get32(m,HDR_##x)
+#define Q(x) get64(m,HDR_##x)
+#define C(x) get64(g_ctx,CTX_##x)
+static int zero_range(U p,U n){volatile const U *q=(volatile const U*)p;for(U i=0;i<n/8;i++)if(q[i])return 0;return 1;}
+static int model_test(BOOTINFO *bi){
+ const void *m=(const void*)bi->model_address;U n=bi->model_bytes;
+ if(n<128||bi->model_address>=LIMIT||n>LIMIT-bi->model_address)return 0;
+ /* Deliberately restrict this milestone to the known 1.7B v2 model shape. */
+ if(H(MAGIC)!=0x4c4d5341||H(VERSION)!=2||H(FLAGS)!=7||H(DIM)!=2048||H(HIDDEN_DIM)!=6144||H(N_LAYERS)!=28||H(N_HEADS)!=16||H(N_KV_HEADS)!=8||H(HEAD_DIM)!=128||H(VOCAB_SIZE)!=151936||H(MAX_SEQ_LEN)<2048||H(HT_MASK)!=524287||Q(FILE_SIZE)!=n)return 0;
+ U t=Q(OFF_TOKENIZER),e=Q(OFF_EMBED),l=Q(OFF_LAYERS),f=Q(OFF_FINAL_NORM),stride=Q(LAYER_STRIDE);
+ U expected_stride=4*(2048*2+128*2)+ (2048+1024*2+2048+6144*2)*2176ULL+2048*6528ULL;
+ if(t<128||t>=e||e>=l||l>=f||f>n||((t|e|l|f|stride)&63)||e-t<32||l-e<151936ULL*2176||stride!=expected_stride||f-l!=28*stride||n-f<8192)return 0;
+ const void *tok=(const unsigned char*)m+t;U tn=e-t;
+ U b=get64(tok,TOKH_OFF_B2T),o=get64(tok,TOKH_OFF_OFFSETS),v=get64(tok,TOKH_OFF_BYTES),h=get64(tok,TOKH_OFF_HT);
+ if(b<32||b>o||o>v||v>h||h>tn||o-b<1024||v-o<151937ULL*4||((U)H(HT_MASK)+1)*16>tn-h)return 0;
+ msg("[PASS] ASMBIN model layout\r\n");
+ U before=free_bytes();long long rc=model_init(m,n,2048);field("model_init result: ",(U)rc);if(rc)return 0;
+ U a=C(ARENA_BASE),z=C(ARENA_SIZE),k=C(BUF_K_CACHE),vv=C(BUF_V_CACHE),kv=28ULL*2048*1024*4;
+ field("Arena base: ",a);field("Arena bytes: ",z);field("K cache: ",k);field("V cache: ",vv);field("KV cache bytes: ",2*kv);
+ if(C(MMAP_BASE)!=(U)m||C(MMAP_SIZE)!=n||C(MAX_SEQ)!=2048||C(DIM)!=2048||C(N_LAYERS)!=28||C(KV_DIM)!=1024||C(EMB_PTR)!=(U)m+e||C(LAYERS_PTR)!=(U)m+l||C(FINAL_NORM_PTR)!=(U)m+f)return 0;
+ if(a<HIGH||(a&63)||a>=LIMIT||z>LIMIT-a||z!=471272192ULL||k<a||vv<k||vv-k!=kv||vv>a+z||kv>a+z-vv||before-free_bytes()!=z)return 0;
+ for(unsigned off=CTX_BUF_X;off<=CTX_BUF_PROBS;off+=8){U p=get64(g_ctx,off);if(p<a||p>=a+z||(p&63))return 0;}
+ if(!zero_range(k,kv)||!zero_range(vv,kv))return 0;
+ msg("[PASS] Original NASM model_init and zeroed KV cache\r\n");
+ const double *freq=(const double*)C(BUF_INV_FREQ);if(freq[0]!=1.0)return 0;for(unsigned i=1;i<64;i++)if(!(freq[i]>0&&freq[i]<freq[i-1]))return 0;
+ msg("[PASS] RoPE frequencies\r\n");field("Allocator free after model_init: ",free_bytes());return 1;
+}
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
@@ -157,6 +196,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(!allocator_init(bi)||!allocator_test()){msg("[FAIL] Allocator self-test\r\n");goto halt;}
  msg("[PASS] Multi-region allocator\r\n");
  if(!cpu_init()||!runtime_test()){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
+ if(!model_test(bi)){msg("[FAIL] Model initialization\r\n");goto halt;}
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
