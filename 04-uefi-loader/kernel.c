@@ -46,6 +46,69 @@ static int exception_init(void){
  test_state=1;test_ud();test_state=0;if(!seen_ud)return 0;msg("[PASS] UD exception recovered\r\n");
  test_state=2;test_bp();test_state=0;if(!seen_bp)return 0;msg("[PASS] BP exception recovered\r\n");return 1;
 }
+/* Conventional Memory のみを管理する。低位1MiBとMMIO窓は除外。 */
+#define LIMIT 0x400000000ULL
+#define HIGH 0x100000000ULL
+#define MAX_REGIONS 64
+struct region { U base,cur,end; };
+static struct region regions[MAX_REGIONS];
+static unsigned nr;
+static int add_region(U a,U b){
+ if(a>=b)return 1;
+ if(nr==MAX_REGIONS)return 0;
+ for(unsigned i=0;i<nr;i++)if(a<regions[i].end&&b>regions[i].base)return 0;
+ regions[nr++]=(struct region){a,a,b};return 1;
+}
+static int overlaps(U a,U b,U p,U n){return n&&(p>=LIMIT||n>LIMIT-p||(a<p+n&&p<b));}
+static int allocator_init(BOOTINFO *bi){
+ nr=0;
+ for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){
+  DESC *d=(DESC*)(bi->map_address+i);if(d->type!=7||!d->pages)continue;
+  U a=d->phys;if((a&4095)||d->pages>(~0ULL-a)/4096)return 0;
+  U b=a+d->pages*4096;if(a>=LIMIT)continue;if(b>LIMIT)b=LIMIT;
+  if(a<0x100000)a=0x100000;
+  if(a>=b)continue;
+  /* 予約済み領域との重複は異常として停止。 */
+  if(overlaps(a,b,bi->model_address,bi->model_bytes)||overlaps(a,b,bi->kernel_cr3,18*4096)||overlaps(a,b,bi->stack_base,65536)||overlaps(a,b,(U)bi,sizeof(*bi))||overlaps(a,b,bi->map_address,bi->map_bytes))return 0;
+  /* ELFの実使用範囲はリンカシンボルから取得。 */
+  extern char kernel_end;
+  if(overlaps(a,b,0x2000000,(U)&kernel_end-0x2000000))return 0;
+  if(a<0xf0000000ULL&&!add_region(a,b<0xf0000000ULL?b:0xf0000000ULL))return 0;
+  if(b>HIGH&&!add_region(a>HIGH?a:HIGH,b))return 0;
+ }
+ return nr!=0;
+}
+/* 高位優先、同じ優先度なら最大空き領域から確保。失敗時は状態不変。 */
+static void *allocate(U n,U align){
+ if(!n||!align||(align&(align-1))||align>LIMIT)return 0;
+ int best=-1;U addr=0;
+ for(unsigned i=0;i<nr;i++){
+  struct region *r=&regions[i];U p=(r->cur+align-1)&~(align-1);
+  if(p>r->end||n>r->end-p)continue;
+  if(best<0||(r->base>=HIGH&&regions[best].base<HIGH)||((r->base>=HIGH)==(regions[best].base>=HIGH)&&r->end-r->cur>regions[best].end-regions[best].cur)){best=i;addr=p;}
+ }
+ if(best<0)return 0;
+ regions[best].cur=addr+n;volatile unsigned char *p=(volatile unsigned char*)addr;for(U i=0;i<n;i++)p[i]=0;return (void*)addr;
+}
+static U free_bytes(void){U n=0;for(unsigned i=0;i<nr;i++)n+=regions[i].end-regions[i].cur;return n;}
+static int allocator_test(void){
+ U before=free_bytes();field("Allocator regions: ",nr);field("Allocator free bytes: ",before);
+ for(unsigned i=0;i<nr;i++){field("Region base: ",regions[i].base);field("Region end: ",regions[i].end);}
+ volatile U *p=allocate(4096,4096);if(!p||(U)p<HIGH||((U)p&4095))return 0;
+ field("High allocation: ",(U)p);for(unsigned i=0;i<512;i++)if(p[i])return 0;
+ for(unsigned i=0;i<512;i++)p[i]=0xa55aa55a12340000ULL+i;
+ for(unsigned i=0;i<512;i++)if(p[i]!=0xa55aa55a12340000ULL+i)return 0;
+ msg("[PASS] High allocation and read/write\r\n");
+ /* 一時的に高位領域を満杯扱いにして低位へのフォールバックを検証。 */
+ U saved[MAX_REGIONS];for(unsigned i=0;i<nr;i++){saved[i]=regions[i].cur;if(regions[i].base>=HIGH)regions[i].cur=regions[i].end;}
+ volatile U *q=allocate(4096,4096);int ok=q&&(U)q<HIGH&&!((U)q&4095);
+ if(ok){for(unsigned i=0;i<512;i++)if(q[i])ok=0;q[0]=0x123456789abcdef0ULL;if(q[0]!=0x123456789abcdef0ULL)ok=0;field("Fallback allocation: ",(U)q);}
+ for(unsigned i=0;i<nr;i++)regions[i].cur=saved[i];if(!ok)return 0;
+ msg("[PASS] Low fallback allocation\r\n");
+ U remaining=free_bytes();if(allocate(LIMIT,4096)||allocate(1,3)||allocate(0,1)||free_bytes()!=remaining)return 0;
+ msg("[PASS] OOM and invalid request\r\n");
+ field("Allocator free after tests: ",remaining);return 1;
+}
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
@@ -56,6 +119,8 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(bi->descriptor_bytes<sizeof(DESC)||bi->map_bytes>262144||bi->map_bytes%bi->descriptor_bytes||bi->map_address>=0x400000000ULL||bi->map_bytes>0x400000000ULL-bi->map_address){msg("[FAIL] BootInfo map\r\n");goto halt;}
  U high=0;for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){DESC *d=(DESC*)(bi->map_address+i);if(d->type==7){U end=d->phys+d->pages*4096;if(end>0x100000000ULL)high+=end-(d->phys>0x100000000ULL?d->phys:0x100000000ULL);}}
  field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] Kernel BootInfo map\r\n");
+ if(!allocator_init(bi)||!allocator_test()){msg("[FAIL] Allocator self-test\r\n");goto halt;}
+ msg("[PASS] Multi-region allocator\r\n");
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}

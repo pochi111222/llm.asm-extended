@@ -6,5 +6,6 @@ SECTIONS {
  .rodata : { *(.rodata .rodata.*) } :kernel
  .data : { *(.data .data.*) } :kernel
  .bss : { *(.bss .bss.*) *(COMMON) } :kernel
+ kernel_end = .;
  /DISCARD/ : { *(.eh_frame*) *(.comment) *(.note*) }
 }
