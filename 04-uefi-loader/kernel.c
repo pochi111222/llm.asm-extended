@@ -214,6 +214,49 @@ static int forward_test(void){
  }
  msg("[PASS] Four consecutive NASM forward steps\r\n");return 1;
 }
+/* Serial REPL, SysV tokenizer bridge, BIOS-compatible incremental chat. */
+extern U tok_build_chat_prompt(const char*,unsigned*,U,int,int);
+extern void tok_write_stdout(unsigned);
+U str_len(const char *s){U n=0;while(s[n])n++;return n;}
+U sys_write_all(U fd,const char *s,U n){(void)fd;for(U i=0;i<n;i++)put(s[i]);return 0;}
+static void dec(U n){char b[24];unsigned i=0;do{b[i++]=(char)('0'+n%10);n/=10;}while(n);while(i)put(b[--i]);}
+static int eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static U ticks(void){unsigned a,d;__asm__ volatile("lfence; rdtsc":"=a"(a),"=d"(d)::"memory");return ((U)d<<32)|a;}
+static U timer_hz(void){
+ unsigned a,b,c,d;cpuid(0,0,&a,&b,&c,&d);unsigned max=a;
+ if(max>=0x15){cpuid(0x15,0,&a,&b,&c,&d);if(a&&b&&c){U hz=(U)c*b/a;if(hz>=100000000&&hz<=10000000000ULL)return hz;}}
+ unsigned char old=rd(0x61);wr(0x61,old&0xfc);wr(0x43,0xb0);wr(0x42,23864&255);wr(0x42,23864>>8);
+ U start=ticks();wr(0x61,(old&0xfc)|1);int low=0,done=0;
+ for(unsigned i=0;i<10000000;i++){unsigned char v=rd(0x61);if(!(v&32))low=1;else if(low){done=1;break;}}
+ U delta=ticks()-start;wr(0x61,old);if(!done||delta<2000000||delta>200000000)return 0;return delta*1193182/23864;
+}
+static void stats(const char *label,U n,U passes,U elapsed,U hz){msg(label);dec(n);msg(" tok");if(hz&&elapsed){U ms=(U)((double)elapsed*1000.0/(double)hz);U rate=(U)((double)passes*(double)hz*100.0/(double)elapsed);msg(" in ");dec(ms);msg(" ms (");dec(rate/100);put('.');put('0'+(rate/10)%10);put('0'+rate%10);msg(" tok/s)");}else msg(" (timer unavailable)");}
+static char line[4096];
+static int readline(void){static int skip_lf;U n=0;int overflow=0;for(;;){if(!(rd(0x3fd)&1)){idle();continue;}unsigned char c=rd(0x3f8);if(skip_lf){skip_lf=0;if(c==10)continue;}if(c==13||c==10){skip_lf=c==13;line[n]=0;msg("\r\n");return !overflow;}if(c==8||c==127){if(n){do{n--;}while(n&&((unsigned char)line[n]&0xc0)==0x80);}continue;}if(c<32)continue;if(n+1>=sizeof(line)){overflow=1;continue;}line[n++]=(char)c;}}
+static int utf8_ok(const unsigned char *s){while(*s){unsigned c=*s++;if(c<128)continue;unsigned n,min=128,max=191;if(c>=194&&c<=223)n=1;else if(c>=224&&c<=239){n=2;if(c==224)min=160;if(c==237)max=159;}else if(c>=240&&c<=244){n=3;if(c==240)min=144;if(c==244)max=143;}else return 0;if(*s<min||*s>max)return 0;s++;while(--n){if(*s<128||*s>191)return 0;s++;}}return 1;}
+static void chat_loop(void){
+ U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0;
+ unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v0.6.0 | UEFI | single core\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /halt, /help)\r\n");
+ for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
+ if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
+ if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
+ if(eq(line,"/mem")){field("Model bytes: ",C(MMAP_SIZE));field("Arena bytes: ",C(ARENA_SIZE));field("Allocator free bytes: ",free_bytes());msg("ctx=");dec(pos);put('/');dec(seq);msg("\r\n");continue;}
+ if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
+ if(eq(line,"/help")){msg("/clear /think /nothink /mem /halt /help\r\n");continue;}
+ if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
+ U n=tok_build_chat_prompt(line,prompt,8192,0,think);if(!n||n+3>seq){msg("[chat] prompt too long\r\n");continue;}int valid=1;for(U i=0;i<n;i++)if(prompt[i]>=vocab)valid=0;if(!valid){msg("[chat] invalid token\r\n");continue;}
+ if(pos&&pos+n+64>=seq){pos=0;msg("[chat] context full, resetting KV-cache\r\n");}
+ U start=ticks();for(U i=0;i<n;i++)transformer_forward(prompt[i],pos++,i+1==n);U pre=ticks()-start;
+ U next=argmax_f32(logits,vocab),gen=0,passes=0;start=ticks();
+ while(gen<1024&&pos+2<seq&&next<vocab&&next!=C(EOS_1)&&next!=C(EOS_2)){
+  tok_write_stdout((unsigned)next);gen++;int more=gen<1024&&pos+3<seq;transformer_forward((unsigned)next,pos++,more);if(!more)break;passes++;next=argmax_f32(logits,vocab);
+ }
+ U elapsed=ticks()-start;msg("\r\n");if(pos+2<seq){transformer_forward(151645,pos++,0);transformer_forward(198,pos++,0);}
+ stats("[asm-llm-os] prefill: ",n,n,pre,hz);msg("\r\n");stats("[asm-llm-os] decode : ",gen,passes,elapsed,hz);msg(" cores=1 ctx=");dec(pos);put('/');dec(seq);msg("\r\n");
+ }
+}
+
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
@@ -232,6 +275,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
- msg("[PASS] Kernel model checksum\r\n[DONE] Power off VM.\r\n");
+ msg("[PASS] Kernel model checksum\r\n");
+ chat_loop();
  halt: for(;;)idle();
 }
