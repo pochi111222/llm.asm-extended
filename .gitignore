@@ -16,3 +16,19 @@ __pycache__/
 
 # Shared model directory
 /models
+
+# Local build and VM artifacts
+*.vmdk
+*.raw
+*.vhd
+*.vhdx
+*.qcow2
+*.img
+*.zip
+*.bundle
+*.exe
+*.obj
+*.elf
+*.EFI
+*.ELF
+.env
