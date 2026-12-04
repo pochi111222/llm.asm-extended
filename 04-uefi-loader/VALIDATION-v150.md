@@ -1,0 +1,10 @@
+# Validation v1.5.0
+
+Evidence from STEP193/194 development ISO, not yet final STEP195 ISO. VMware 8 GiB, 4 vCPUs, Intel i7-1165G7 host. Gemma 270M IT Q8_0 and Qwen3 1.7B Q8_0.
+
+- STEP193: eight cases (two prompts, four core counts), 46 greedy decisions per core including EOS. 138/138 full-logit FNV1a64 hashes and token IDs match one-core baseline; combined layer-state/K/V hashes, arena guards, future KV zero and allocator checks pass. Hash equality is not direct bitwise comparison. Prefill hashes match v1.4.0 (17C17D73833E5E3A and D0292F584204CC95). Test throughput includes validation overhead.
+- STEP194: identical sushi prompt, 18 input tokens, 957 generated IDs identical between one and four cores, ctx 975. Sliding window 512 crossed. Prefill hash D0292F584204CC95. Prefill 109.61 vs 237.11 tok/s (2.16x); decode 34.73 vs 85.90 tok/s (2.47x), 27.547 vs 11.140 s. Full long-generation logits not captured. Earlier punctuation-mismatched run excluded from speed comparison.
+- Four-core multi-turn greeting and cat question: decode 113.38 and 81.58 tok/s, cat response 952 tokens, ctx 989; prefix reuse observed. Allocator free 0x1E266693B unchanged across tests. Full recomputation equivalence not tested.
+- AP park/wake observed; typical measured transitions sub-ms, one STEP193 transition about 279 ms. Host screenshot idle CPU 24%, RAM 6.9/7.6 GB (91%); not controlled power or per-VM measurement. Host load and paging not controlled; speed ratios are observations, not guarantees.
+- Qwen STEP194: model FNV 9211CD97A9DF4B7C; greeting 13/16 tokens, prefill 7DE53DE1D7A94553; sushi 23/775 tokens, prefill 16B4B963A38ED86E, ctx 800, 90376 matmul and 22400 attention jobs, decode 17.83 tok/s. Allocator free 0x173C35500 unchanged, APs parked, clear ctx 0. No FAIL markers. Full old/new generated ID sequence not directly compared. Pipe error 109 explained by user shutting down VM; reconnection successful.
+- STEP195 changes build defaults, version and documentation only; normal-mode smoke test pending. Full ISO and VM verification must be performed locally. No public release yet.

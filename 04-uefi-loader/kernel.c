@@ -1,4 +1,13 @@
-/* v1.0.0: 独立カーネル、メモリ管理、SMP推論、シリアル対話。 */
+#ifndef GEMMA_SMP_TEST
+#define GEMMA_SMP_TEST 0
+#endif
+#ifndef BOOT_SELFTEST
+#define BOOT_SELFTEST 0
+#endif
+#ifndef GEMMA_SELFTEST
+#define GEMMA_SELFTEST 0
+#endif
+/* v1.6.0: 独立カーネル、メモリ管理、SMP推論、シリアル対話。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -43,6 +52,7 @@ static int exception_init(void){
  field("GDTR base: ",actual_gd.base);field("IDTR base: ",actual_id.base);field("CS: ",cs);field("DS: ",ds);field("SS: ",ss);
  if(actual_gd.base!=gd.base||actual_gd.limit!=gd.limit||actual_id.base!=id.base||actual_id.limit!=id.limit||cs!=8||ds!=16||ss!=16)return 0;
  msg("[PASS] Independent GDT and IDT\r\n");
+ if(!BOOT_SELFTEST)return 1;
  test_state=1;test_ud();test_state=0;if(!seen_ud)return 0;msg("[PASS] UD exception recovered\r\n");
  test_state=2;test_bp();test_state=0;if(!seen_bp)return 0;msg("[PASS] BP exception recovered\r\n");return 1;
 }
@@ -158,6 +168,7 @@ static Profile profiles[2];
 static void publish_cores(void){if(__atomic_load_n(&active_cores,__ATOMIC_RELAXED)!=inference_cores)__atomic_store_n(&active_cores,inference_cores,__ATOMIC_RELEASE);}
 static void profile_report(U hz);
 static void ap_counts(void);
+static int ap_set_awake(unsigned cores);
 static U parallel_jobs,attention_jobs,parallel_hz;
 static int parallel_matmul(const void*,const float*,float*,U,U,U);
 static int ap_available(void);
@@ -185,6 +196,168 @@ static unsigned get32(const void *p,unsigned off){const unsigned char *b=(const 
 #define Q(x) get64(m,HDR_##x)
 #define C(x) get64(g_ctx,CTX_##x)
 static int zero_range(U p,U n){volatile const U *q=(volatile const U*)p;for(U i=0;i<n/8;i++)if(q[i])return 0;return 1;}
+#include "gemma_runtime.h"
+#include "gemma_tokenizer.h"
+#include "gemma_tokenizer_boot.inc"
+#include "gemma_chat_boot.inc"
+static GemmaRuntime gemma;
+/* Dump all elements as exact IEEE754 bits for host-side comparison. */
+static int gemma_dump(const char *name,const float *x,unsigned n){
+ msg(name);msg(":");
+ for(unsigned i=0;i<n;i++){
+  union {float f;unsigned u;} b={.f=x[i]};
+  if((b.u&0x7f800000)==0x7f800000){msg("\r\n[FAIL] Nonfinite Gemma vector\r\n");return 0;}
+  if(i)put(',');
+  for(int j=28;j>=0;j-=4)put("0123456789ABCDEF"[(b.u>>j)&15]);
+ }
+ msg("\r\n");return 1;
+}
+/* Read-only snapshots of NASM activation buffers, BSP only. */
+extern signed char q8_xq[];
+extern float q8_xs[];
+static int diag_on,diag_bad;
+void gemma_diag(const char *name,const float *x,unsigned n,unsigned quant){
+ if(!diag_on)return;
+ msg("G177B_STAGE: ");msg(name);msg("\r\n");
+ if(!gemma_dump("G177B_INPUT",x,n))diag_bad=1;
+ if(quant){
+  unsigned csr;__asm__ volatile("stmxcsr %0":"=m"(csr));field("G177B_MXCSR: ",csr);
+  float q[2048];for(unsigned i=0;i<n;i++)q[i]=(float)q8_xq[i];
+  if(!gemma_dump("G177B_Q",q,n)||!gemma_dump("G177B_SCALE",q8_xs,n/32))diag_bad=1;
+ }
+}
+static int gemma_embedding_test(void){
+ static const unsigned tokens[]={2,85141,25057};
+ for(unsigned i=0;i<3;i++){
+  field("GEMMA_TOKEN: ",tokens[i]);
+  if(!gemma_embed(&gemma,tokens[i]))return 0;
+  if(!gemma_dump("GEMMA_EMBED",gemma.x,640))return 0;
+  gemma_rmsnorm(gemma.normed,gemma.x,gemma.layer[0].norm[0],640);
+  if(!gemma_dump("GEMMA_NORM",gemma.normed,640))return 0;
+ }
+ return !gemma_embed(&gemma,262144);
+}
+/* Deterministic binary-exact synthetic cache, distinct by layer and position. */
+static int gemma_attention_test(void){
+ static const unsigned positions[]={0,1,511,512,513,2047};
+ for(unsigned layer=0;layer<=5;layer+=5){
+  field("G175_LAYER: ",layer);
+  for(unsigned t=0;t<GEMMA_CTX;t++){
+   for(unsigned d=0;d<256;d++){
+    gemma.key[d]=((int)((t*13+d*7+layer*3)%31)-15)*0.0625f;
+    gemma.value[d]=((int)((t*17+d*11+layer*5)%37)-18)*0.125f;
+   }
+   if(!gemma_cache_store(&gemma,layer,t))return 0;
+  }
+  for(unsigned h=0;h<4;h++)for(unsigned d=0;d<256;d++)
+   gemma.q[h*256+d]=((int)((h*19+d*3+layer)%29)-14)*0.125f;
+  if(!gemma_dump("G175_Q",gemma.q,1024))return 0;
+  for(unsigned i=0;i<6;i++){
+   unsigned pos=positions[i];field("G175_POS: ",pos);
+   if(!gemma_attention(&gemma,layer,pos)||!gemma_dump("G175_ATTN",gemma.attn,1024))return 0;
+   if(!gemma_o_proj(&gemma,layer)||!gemma_dump("G175_O",gemma.residual,640))return 0;
+  }
+ }
+ /* Invalid requests must be rejected before touching cache. */
+ return !gemma_cache_store(&gemma,18,0)&&!gemma_cache_store(&gemma,0,2048)&&!gemma_attention(&gemma,18,0)&&!gemma_attention(&gemma,0,2048)&&!gemma_o_proj(&gemma,18);
+}
+/* Stage-local checks with exact synthetic layer input and O projection. */
+static int gemma_mlp_test(void){
+ for(unsigned i=0;i<257;i++)gemma.gate[i]=gemma_gelu(((int)i-128)*0.125f);
+ if(!gemma_dump("G176_GELU",gemma.gate,257))return 0;
+ for(unsigned layer=0;layer<=5;layer+=5){
+  field("G176_LAYER: ",layer);
+  for(unsigned i=0;i<640;i++){
+   gemma.x[i]=((int)((i*7+layer)%41)-20)*0.0625f;
+   gemma.residual[i]=((int)((i*13+layer)%37)-18)*0.125f;
+  }
+  if(!gemma_post_attention(&gemma,layer)||!gemma_dump("G176_X1",gemma.x,640)||!gemma_dump("G176_PRE",gemma.normed,640))return 0;
+  if(!gemma_mlp_project(&gemma,layer)||!gemma_dump("G176_GATE",gemma.gate,2048)||!gemma_dump("G176_UP",gemma.up,2048))return 0;
+  gemma_mlp_activate(&gemma);
+  if(!gemma_dump("G176_PRODUCT",gemma.gate,2048))return 0;
+  if(!gemma_mlp_down(&gemma,layer)||!gemma_dump("G176_DOWN",gemma.residual,640))return 0;
+  if(!gemma_post_mlp(&gemma,layer)||!gemma_dump("G176_POST",gemma.normed,640)||!gemma_dump("G176_X2",gemma.x,640))return 0;
+ }
+ return 1;
+}
+/* Gemma 270M layout only; never call the Qwen runtime. */
+static U ticks(void);
+static U timer_hz(void);
+static void profile_ms(const char *,U,U);
+extern U argmax_f32(const float *,U);
+#if GEMMA_SELFTEST
+/* Guard every arena buffer, preserve past KV and check untouched future KV. */
+static const U gsizes[]={GEMMA_KV_BYTES,GEMMA_KV_BYTES,2560,2560,2560,4096,1024,1024,4096,8192,8192,8192,1048576};
+static U gptr[13],gfree,gstack;
+static U oldkv[18][2],replay[2];
+static U guardword=0xA55A39C7D24E81B6ULL;
+static int gguard(int init){
+ float *slots[]={gemma.k,gemma.v,gemma.x,gemma.residual,gemma.normed,gemma.q,gemma.key,gemma.value,gemma.attn,gemma.gate,gemma.up,gemma.scores,gemma.logits};
+ U p=(U)gemma.arena;
+ for(unsigned i=0;i<13;i++){
+  if((U)slots[i]!=p+64||(!init&&gptr[i]!=(U)slots[i]))return 0;
+  if(init)gptr[i]=(U)slots[i];
+  volatile U *lo=(volatile U*)p,*hi=(volatile U*)(p+64+gsizes[i]);
+  for(unsigned j=0;j<8;j++){if(init){lo[j]=guardword;hi[j]=guardword;}else if(lo[j]!=guardword||hi[j]!=guardword){field("Guard slot: ",i);return 0;}}
+  p+=gsizes[i]+128;
+ }
+ U rsp;__asm__ volatile("mov %%rsp,%0":"=r"(rsp));
+ return p==(U)gemma.arena+gemma.arena_bytes&&rsp>=gstack+64&&rsp<gstack+65536&&free_bytes()==gfree&&*(volatile U*)gstack==guardword;
+}
+/* Two fixed prompts, independent cache reset and deterministic replay. */
+static const unsigned hello[]={2,105,2364,107,85141,106,107,105,4368,107};
+static const unsigned sushi[]={2,105,2364,107,25057,237010,184492,236945,71394,142122,113040,15142,236924,106,107,105,4368,107};
+static U history[18][2], hashes[2][32];
+static unsigned generated[2][32], counts[2];
+static int gemma_forward_test(void){
+ gfree=free_bytes();if(!gguard(1))return 0;
+ for(unsigned test=0;test<2;test++)for(unsigned run=0;run<2;run++){
+  const unsigned *prompt=test?sushi:hello;unsigned n=test?sizeof(sushi)/sizeof(*sushi):sizeof(hello)/sizeof(*hello);
+  for(unsigned i=0;i<13;i++)for(U j=0;j<gsizes[i]/8;j++)((volatile U*)gptr[i])[j]=0;
+  unsigned token=prompt[0],count=0,pos=0;field("G178_CASE: ",test);field("G178_RUN: ",run);
+  for(;pos<n+32-1;pos++){
+   if(pos<n)token=prompt[pos];
+   if(!gemma_embed(&gemma,token))return 0;
+   for(unsigned l=0;l<18;l++){
+    U off=(U)l*GEMMA_CTX*256;U bytes=(U)pos*1024;
+    history[l][0]=checksum((unsigned char*)(gemma.k+off),bytes);history[l][1]=checksum((unsigned char*)(gemma.v+off),bytes);
+   }
+   for(unsigned l=0;l<18;l++){
+    if(!gemma_forward_layer(&gemma,l,pos)||!gguard(0))return 0;
+   }
+   for(unsigned l=0;l<18;l++){
+    U off=(U)l*GEMMA_CTX*256;U bytes=(U)pos*1024;
+    if(history[l][0]!=checksum((unsigned char*)(gemma.k+off),bytes)||history[l][1]!=checksum((unsigned char*)(gemma.v+off),bytes))return 0;
+   }
+   if(pos+1<n)continue;
+   if(!gemma_finish(&gemma)||!gguard(0))return 0;
+   for(unsigned i=0;i<262144;i++){union{float f;unsigned u;} b={.f=gemma.logits[i]};if((b.u&0x7f800000)==0x7f800000)return 0;}
+   U hash=checksum((unsigned char*)gemma.logits,1048576);unsigned best=(unsigned)argmax_f32(gemma.logits,262144);
+   if(best>=262144)return 0;
+   if(run){if(count>=counts[test]||generated[test][count]!=best||hashes[test][count]!=hash)return 0;}
+   else {generated[test][count]=best;hashes[test][count]=hash;}
+   field("G178_POS: ",pos);field("G178_TOKEN: ",best);field("G178_HASH: ",hash);
+   if(!run){float sample[257];for(unsigned i=0;i<256;i++)sample[i]=gemma.logits[i*1024];sample[256]=gemma.logits[best];if(!gemma_dump("G178_SAMPLE",sample,257))return 0;}
+   count++;token=best;if(best==1||best==106||count==32)break;
+  }
+  if(run){if(count!=counts[test])return 0;}else counts[test]=count;
+  for(unsigned l=0;l<18;l++){U off=((U)l*GEMMA_CTX+pos+1)*256;U bytes=(GEMMA_CTX-pos-1ULL)*1024;if(!zero_range((U)(gemma.k+off),bytes)||!zero_range((U)(gemma.v+off),bytes))return 0;}
+  field("G178_COUNT: ",count);
+ }
+ msg("[PASS] Gemma generation guards, past/future KV and replay hashes\r\n");return 1;
+}
+#endif
+static int gemma_layout(const void *m,U n){
+ if(n<128||H(MAGIC)!=0x4c4d5341||H(VERSION)!=3||H(FLAGS)!=7||!((H(DIM)==640&&H(HIDDEN_DIM)==2048&&H(N_LAYERS)==18)||(H(DIM)==1152&&H(HIDDEN_DIM)==6912&&H(N_LAYERS)==26))||H(N_HEADS)!=4||H(N_KV_HEADS)!=1||H(HEAD_DIM)!=256||H(VOCAB_SIZE)!=262144||H(MAX_SEQ_LEN)!=2048||H(HT_MASK)!=0||H(EOS_1)!=1||H(EOS_2)!=106||Q(FILE_SIZE)!=n)return 0;
+ if(H(RMS_EPS)!=0x358637bd||H(ROPE_THETA)!=0x49742400||get32(m,112)!=2||get32(m,116)!=512||get32(m,120)!=0x461c4000||get32(m,124)!=6)return 0;
+ U t=Q(OFF_TOKENIZER),e=Q(OFF_EMBED),l=Q(OFF_LAYERS),f=Q(OFF_FINAL_NORM),stride=Q(LAYER_STRIDE);
+ if(t!=128||e<=t||l<=e||f<=l||f>=n||((e|l|f|stride|n)&63)||e-t<8||!stride||stride>(f-l)/H(N_LAYERS)||l-e!=262144ULL*(H(DIM)+H(DIM)/16)||f-l!=H(N_LAYERS)*stride||n-f!=4ULL*H(DIM))return 0;
+ U len=get64(m,128);if(!len||len>e-t-8||e-t-8-len>=64)return 0;
+ const unsigned char *b=m;if(b[t+8]!='{')return 0;
+ for(U i=t+8+len;i<e;i++)if(b[i])return 0;
+ field("Gemma tokenizer JSON bytes: ",len);field("Gemma embedding offset: ",e);field("Gemma layer offset: ",l);field("Gemma layer stride: ",stride);field("Gemma final norm offset: ",f);
+ msg("[PASS] Gemma ASMBIN v3 layout\r\n");return 1;
+}
 static int model_test(BOOTINFO *bi){
  const void *m=(const void*)bi->model_address;U n=bi->model_bytes;
  if(n<128||bi->model_address>=LIMIT||n>LIMIT-bi->model_address)return 0;
@@ -268,17 +441,18 @@ static void profile_report(U hz){
 static char line[4096];
 static int readline(void){static int skip_lf;U n=0;int overflow=0;for(;;){if(!(rd(0x3fd)&1)){idle();continue;}unsigned char c=rd(0x3f8);if(skip_lf){skip_lf=0;if(c==10)continue;}if(c==13||c==10){skip_lf=c==13;line[n]=0;msg("\r\n");return !overflow;}if(c==8||c==127){if(n){do{n--;}while(n&&((unsigned char)line[n]&0xc0)==0x80);}continue;}if(c<32)continue;if(n+1>=sizeof(line)){overflow=1;continue;}line[n++]=(char)c;}}
 static int utf8_ok(const unsigned char *s){while(*s){unsigned c=*s++;if(c<128)continue;unsigned n,min=128,max=191;if(c>=194&&c<=223)n=1;else if(c>=224&&c<=239){n=2;if(c==224)min=160;if(c==237)max=159;}else if(c>=240&&c<=244){n=3;if(c==240)min=144;if(c==244)max=143;}else return 0;if(*s<min||*s>max)return 0;s++;while(--n){if(*s<128||*s>191)return 0;s++;}}return 1;}
+#include "gemma_interactive.inc"
 static void chat_loop(void){
  U pos=0,seq=C(MAX_SEQ),vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
  unsigned *generated=(unsigned*)C(BUF_GEN);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v1.0.0 | UEFI | selectable cores (default 1)\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /profile, /noprofile, /cores, /halt, /help)\r\n");
- for(;;){__atomic_store_n(&active_cores,1,__ATOMIC_RELEASE);msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v1.6.0 | UEFI | selectable cores (default 1)\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /trace, /notrace, /profile, /noprofile, /cores, /halt, /help)\r\n");
+ for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
  if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
  if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")||eq(line,"/cores 3")||eq(line,"/cores 4")){
-  if(!eq(line,"/cores")){unsigned requested=line[7]-'0';if(requested>online_cores){msg("[cores] CPU unavailable\r\n");continue;}inference_cores=requested;publish_cores();}
+  if(!eq(line,"/cores")){unsigned requested=line[7]-'0';if(requested>online_cores){msg("[cores] CPU unavailable\r\n");continue;}inference_cores=requested;}
   msg("[cores] inference cores=");dec(inference_cores);msg(" online=");dec(online_cores);msg("\r\n");ap_counts();continue;
  }
  if(eq(line,"/profile")||eq(line,"/noprofile")){profiling=eq(line,"/profile");msg(profiling?"[profile] enabled\r\n":"[profile] disabled\r\n");continue;}
@@ -289,6 +463,7 @@ static void chat_loop(void){
  U n=tok_build_chat_prompt(line,prompt,8192,0,think);if(!n||n+3>seq){msg("[chat] prompt too long\r\n");continue;}int valid=1;for(U i=0;i<n;i++)if(prompt[i]>=vocab)valid=0;if(!valid){msg("[chat] invalid token\r\n");continue;}
  if(pos&&pos+n+64>=seq){pos=0;msg("[chat] context full, resetting KV-cache\r\n");}
  if(trace){field("TRACE_START_POS: ",pos);field("TRACE_THINK: ",think);token_csv("PROMPT_TOKENS:",prompt,n);}
+ if(!ap_set_awake(inference_cores)){msg("[FAIL] AP wake\r\n");return;}
  profiles[0]=(Profile){0};profiles[1]=(Profile){0};
  U jobs_before=parallel_jobs,att_before=attention_jobs;U start=ticks();for(U i=0;i<n;i++)transformer_forward(prompt[i],pos++,i+1==n);U pre=ticks()-start;
  if(trace)field("PREFILL_LOGITS_FNV1A64: ",checksum((const unsigned char*)logits,vocab*4));
@@ -298,33 +473,87 @@ static void chat_loop(void){
   tok_write_stdout((unsigned)next);gen++;int more=gen<1024&&pos+3<seq;transformer_forward((unsigned)next,pos++,more);if(!more)break;passes++;next=argmax_f32(logits,vocab);
  }
  U elapsed=ticks()-start;msg("\r\n");if(pos+2<seq){transformer_forward(151645,pos++,0);transformer_forward(198,pos++,0);}
+ if(!ap_set_awake(1)){msg("[FAIL] AP park\r\n");return;}
  if(trace)token_csv("GEN_TOKENS:",generated,gen);
  stats("[asm-llm-os] prefill: ",n,n,pre,hz);msg("\r\n");stats("[asm-llm-os] decode : ",gen,passes,elapsed,hz);msg(" cores=");dec(inference_cores);msg(" ctx=");dec(pos);put('/');dec(seq);msg("\r\n");msg("[smp] parallel matmul jobs: ");dec(parallel_jobs-jobs_before);msg("\r\n[smp] parallel attention jobs: ");dec(attention_jobs-att_before);msg("\r\n");if(profiling)profile_report(hz);
  }
 }
 
 #include "smp_probe.inc"
+void gemma_matmul_dispatch(const void *w,const float *x,float *out,U k,U m){
+ if(inference_cores==1)matmul_q8_0_range(w,x,out,k,0,m);
+ else {if(!parallel_matmul(w,x,out,m,k,parallel_hz)){msg("[FAIL] Gemma matmul dispatch\r\n");for(;;)idle();}parallel_jobs++;}
+}
+int gemma_attention_dispatch(GemmaRuntime *r,unsigned l,unsigned pos){
+ if(inference_cores==1)return gemma_attention_range(r,l,pos,0,4);
+ if(!dispatch_ranges(5,(U)r,l,pos,0,4,parallel_hz))return 0;attention_jobs++;return 1;
+}
+#include "gemma_smp_test.inc"
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;__asm__ volatile("mov %%cr3,%0; mov %%rsp,%1":"=r"(cr3),"=r"(rsp));
  msg("[6] Independent kernel entered\r\n");field("Kernel CR3: ",cr3);field("Kernel RSP: ",rsp);
  if(cr3!=bi->kernel_cr3||rsp<bi->stack_base||rsp>=bi->stack_base+65536||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=4||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
  msg("[PASS] Independent CR3 and stack\r\n");
+ msg(BOOT_SELFTEST?"[mode] BOOT_SELFTEST=1\r\n":"[mode] BOOT_SELFTEST=0\r\n");
  if(!exception_init()){msg("[FAIL] Exception self-test\r\n");goto halt;}
  if(bi->descriptor_bytes<sizeof(DESC)||bi->map_bytes>262144||bi->map_bytes%bi->descriptor_bytes||bi->map_address>=0x400000000ULL||bi->map_bytes>0x400000000ULL-bi->map_address){msg("[FAIL] BootInfo map\r\n");goto halt;}
  U high=0;for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){DESC *d=(DESC*)(bi->map_address+i);if(d->type==7){U end=d->phys+d->pages*4096;if(end>0x100000000ULL)high+=end-(d->phys>0x100000000ULL?d->phys:0x100000000ULL);}}
  field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] Kernel BootInfo map\r\n");
- if(!allocator_init(bi)||!allocator_test()){msg("[FAIL] Allocator self-test\r\n");goto halt;}
+ if(!allocator_init(bi)||(BOOT_SELFTEST&&!allocator_test())){msg("[FAIL] Allocator self-test\r\n");goto halt;}
  msg("[PASS] Multi-region allocator\r\n");
- if(!cpu_init()||!runtime_test()){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
+ if(!cpu_init()||(BOOT_SELFTEST&&!runtime_test())){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
  if(!smp_probe(bi)){msg("[FAIL] SMP probe; power off VM.\r\n");goto halt;}
- if(!mailbox_test()){msg("[FAIL] AP mailbox; power off VM.\r\n");goto halt;}
- if(!parallel_test()){msg("[FAIL] Parallel matmul; power off VM.\r\n");goto halt;}
+ if(BOOT_SELFTEST&&!mailbox_test()){msg("[FAIL] AP mailbox; power off VM.\r\n");goto halt;}
+ if(BOOT_SELFTEST&&!parallel_test()){msg("[FAIL] Parallel matmul; power off VM.\r\n");goto halt;}
+ if(bi->model_bytes<128||bi->model_address>=LIMIT||bi->model_bytes>LIMIT-bi->model_address){msg("[FAIL] Model bounds\r\n");goto halt;}
+ const void *model=(const void*)bi->model_address;
+ if(get32(model,4)==3){
+  msg("Architecture: Gemma3\r\n");
+  if(!gemma_layout(model,bi->model_bytes)){msg("[FAIL] Gemma layout\r\n");goto halt;}
+  U gh=checksum(model,bi->model_bytes);field("Kernel model FNV1a64: ",gh);
+  if(gh!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
+  msg("[PASS] Kernel model checksum\r\n");
+  U before=free_bytes();
+  if(!gemma_init(&gemma,model,bi->model_bytes,allocate)){msg("[FAIL] Gemma runtime init\r\n");goto halt;}
+  field("Gemma layers: ",gemma.layers);field("Gemma hidden size: ",gemma.dim);field("Gemma intermediate size: ",gemma.hidden);
+  field("Gemma arena base: ",(U)gemma.arena);field("Gemma arena bytes: ",gemma.arena_bytes);
+  field("Gemma K cache: ",(U)gemma.k);field("Gemma V cache: ",(U)gemma.v);
+  field("Gemma KV cache bytes: ",2*gemma.kv_bytes);
+  field("Gemma logits: ",(U)gemma.logits);
+  if(((U)gemma.arena&63)||before-free_bytes()!=gemma.arena_bytes||!zero_range((U)gemma.arena,gemma.arena_bytes)){msg("[FAIL] Gemma arena validation\r\n");goto halt;}
+  msg("[PASS] Gemma runtime pointers and zeroed arena\r\n");
+  field("Allocator free after Gemma init: ",free_bytes());
+  if((BOOT_SELFTEST&&!ap_idle_test())||!ap_set_awake(1)){msg("[FAIL] AP idle test\r\n");goto halt;}
+  if(!gt_boot(model)){msg("[FAIL] Gemma tokenizer boot\r\n");goto halt;}
+  field("Allocator free after tokenizer: ",free_bytes());
+  if(BOOT_SELFTEST&&!gt_chat_boot()){msg("[FAIL] Gemma chat template\r\n");goto halt;}
+  msg("asm-llm OS Extended v1.6.0 | UEFI | Gemma3\r\n");
+#if GEMMA_SELFTEST
+  msg("[mode] GEMMA_SELFTEST=1\r\n");
+  if(gemma.dim!=640){msg("[INFO] Legacy numerical selftest requires 270M; use SMP test for 1B\r\n");goto halt;}
+  gstack=bi->stack_base;*(volatile U*)gstack=guardword;
+  if(!gemma_forward_test()){msg("[FAIL] Gemma forward test\r\n");goto halt;}
+  if(checksum(model,bi->model_bytes)!=gh){msg("[FAIL] Gemma model changed\r\n");goto halt;}
+  msg("[PASS] Gemma generation vectors emitted; host comparison required\r\n");
+  msg("[DONE] Gemma STEP 178; power off VM.\r\n");
+#else
+  msg("[mode] GEMMA_SELFTEST=0\r\n");
+  msg("[PASS] Gemma runtime initialized\r\n");
+  msg("[READY] Gemma runtime is ready\r\n");
+  parallel_hz=timer_hz();if(!parallel_hz)goto halt;
+  msg(GEMMA_SMP_TEST?"[mode] GEMMA_SMP_TEST=1\r\n":"[mode] GEMMA_SMP_TEST=0\r\n");
+  if(GEMMA_SMP_TEST){if(!gemma_smp_test()){msg("[FAIL] Gemma SMP test\r\n");goto halt;}}
+  gemma_chat_loop(bi->model_bytes);
+#endif
+  goto halt;
+ }
+ msg("Architecture: Qwen3\r\n");
  if(!model_test(bi)){msg("[FAIL] Model initialization\r\n");goto halt;}
- if(!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
+ if(BOOT_SELFTEST&&!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
  if(ap_available()){
   parallel_hz=timer_hz();if(!parallel_hz)goto halt;
-  for(inference_cores=2;inference_cores<=online_cores;inference_cores++){
+  if(BOOT_SELFTEST)for(inference_cores=2;inference_cores<=online_cores;inference_cores++){
    U j=parallel_jobs,t=attention_jobs;field("Forward regression cores: ",inference_cores);
    if(!forward_test()||parallel_jobs-j!=452||attention_jobs-t!=112){msg("[FAIL] Multicore forward regression\r\n");goto halt;}
    field("Multicore forward jobs: ",parallel_jobs-j);field("Multicore attention jobs: ",attention_jobs-t);msg("[PASS] Multicore forward logits bitwise checksum comparison\r\n");
@@ -335,6 +564,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
  if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
  msg("[PASS] Kernel model checksum\r\n");
+ if((BOOT_SELFTEST&&!ap_idle_test())||!ap_set_awake(1)){msg("[FAIL] AP idle test\r\n");goto halt;}
  chat_loop();
- halt: for(;;)idle();
+ halt: for(;;)__asm__ volatile("cli; hlt" ::: "memory");
 }

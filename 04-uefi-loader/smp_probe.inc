@@ -26,10 +26,30 @@ typedef struct __attribute__((aligned(64))) {
  U a,b,n,result,k,r0,r1;
 } Mailbox;
 static Mailbox mailboxes[3];
+/* Only BSP changes want_awake; AP acknowledges at a job boundary. */
+static unsigned want_awake[3]={1,1,1}, is_awake[3];
+extern void ap_wake_irq(void), ap_spurious_irq(void);
+static void ap_irq_gate(unsigned vector,void (*fn)(void)){
+ U a=(U)fn;idt[vector]=(GATE){(unsigned short)a,8,0,0x8e,(unsigned short)(a>>16),(unsigned)(a>>32),0};
+}
+static void ap_irq_init(void){
+ unsigned max=(lapic[0x30/4]>>16)&255;
+ /* Mask local sources before enabling interrupts only during HLT. */
+ for(unsigned i=0;i<6 && i<=max;i++)lapic[(0x320+i*16)/4]|=0x10000;
+ if(max>=6)lapic[0x2f0/4]|=0x10000;
+ lapic[0x80/4]=0;lapic[0xf0/4]=0x1ff;
+}
+
 static float work_a[32] __attribute__((aligned(64))),work_b[32] __attribute__((aligned(64)));
 static void ap_worker(Mailbox *mb){
- unsigned last=0;
+ unsigned last=0,slot=(unsigned)(mb-mailboxes);
  for(;;){
+  if(!__atomic_load_n(&want_awake[slot],__ATOMIC_ACQUIRE)){
+   __atomic_store_n(&is_awake[slot],0,__ATOMIC_RELEASE);
+   while(!__atomic_load_n(&want_awake[slot],__ATOMIC_ACQUIRE))
+    __asm__ volatile("sti; hlt; cli" ::: "memory");
+   __atomic_store_n(&is_awake[slot],1,__ATOMIC_RELEASE);
+  }
   unsigned req=__atomic_load_n(&mb->request,__ATOMIC_ACQUIRE);
   if(req==last){
    /* Inactive APs back off without HLT/interrupt dependencies. */
@@ -43,6 +63,7 @@ static void ap_worker(Mailbox *mb){
   else if(mb->op==2){union {float f;unsigned u;} v;v.f=dot_f32_avx2((const float*)mb->a,(const float*)mb->b,mb->n);result=v.u;}
   else if(mb->op==3){matmul_q8_0_range((const void*)mb->a,(const float*)mb->b,(float*)mb->n,mb->k,mb->r0,mb->r1);result=1;}
   else if(mb->op==4){gqa_attn_range(mb->a,mb->b,mb->n,mb->r0,mb->r1);result=1;}
+  else if(mb->op==5)result=gemma_attention_range((GemmaRuntime*)mb->a,(unsigned)mb->b,(unsigned)mb->n,(unsigned)mb->r0,(unsigned)mb->r1);
   mb->result=result;last=req;
   __atomic_store_n(&mb->done,req,__ATOMIC_RELEASE);
  }
@@ -81,8 +102,9 @@ static void ap_main(void){
  unsigned a,b,c,d;cpuid(1,0,&a,&b,&c,&d);
  U rsp;__asm__ volatile("mov %%rsp,%0":"=r"(rsp));
  int ok=(b>>24)==aps[slot].id&&rsp<aps[slot].stack_top&&rsp>=aps[slot].stack_top-65536&&cpu_init();
+ if(ok){ap_irq_init();__atomic_store_n(&is_awake[slot],1,__ATOMIC_RELEASE);}
  __atomic_store_n(&aps[slot].state,ok?1:2,__ATOMIC_RELEASE);
- if(ok)ap_worker(&mailboxes[slot]);for(;;)idle();
+ if(ok){ap_worker(&mailboxes[slot]);}for(;;)idle();
 }
 static int smp_probe(BOOTINFO *bi){
  unsigned a,b,c,d;cpuid(1,0,&a,&b,&c,&d);if(!(d&(1<<9)))return 0;
@@ -93,6 +115,7 @@ static int smp_probe(BOOTINFO *bi){
  U n=acpi32(m+4);for(U i=44;i<n;){if(n-i<2||m[i+1]<2||m[i+1]>n-i)return 0;unsigned len=m[i+1],id=256,flags=0;if(m[i]==0&&len>=8){id=m[i+3];flags=acpi32(m+i+4);}if(m[i]==9&&len>=16){id=acpi32(m+i+4);flags=acpi32(m+i+8);}if((flags&1)&&id<256&&!seen[id]){seen[id]=1;count++;field("MADT CPU APIC ID: ",id);if(id!=bsp&&nt<3)targets[nt++]=id;}i+=len;}
  field("Detected xAPIC CPUs: ",count);if(!seen[bsp])return 0;if(!nt){msg("[SKIP] No additional enabled CPU\r\n");return 1;}
  U size=(U)ap_blob_end-(U)ap_blob_start;if(bi->ap_page!=0x8000||size>4096||bi->kernel_cr3>0xffffffffULL){msg("[FAIL] AP trampoline reservation\r\n");return 0;}
+ ap_irq_gate(0xf1,ap_wake_irq);ap_irq_gate(0xff,ap_spurious_irq);
  U hz=timer_hz();if(!hz)return 0;
  for(unsigned slot=0;slot<nt;slot++){unsigned target=targets[slot];void *stack=allocate(65536,4096);if(!stack)return 0;aps[slot].stack_top=(U)stack+65536;aps[slot].id=target;__atomic_store_n(&startup_slot,slot,__ATOMIC_RELEASE);
  unsigned char *dst=(void*)bi->ap_page;for(U i=0;i<size;i++)dst[i]=ap_blob_start[i];
@@ -126,16 +149,18 @@ static int dispatch_ranges(unsigned op,U a,U b,U n,U k,U total,U hz){
   mb->r0=total*(i+1)/cores;mb->r1=total*(i+2)/cores;
   ++req[i];__atomic_store_n(&mb->request,req[i],__ATOMIC_RELEASE);
  }
+ int bsp_ok=1;
  U published=profiling?ticks():0;
  if(op==3)matmul_q8_0_range((const void*)a,(const float*)b,(float*)n,k,0,total/cores);
- else gqa_attn_range(a,b,n,0,total/cores);
+ else if(op==4)gqa_attn_range(a,b,n,0,total/cores);
+ else if(op==5)bsp_ok=gemma_attention_range((GemmaRuntime*)a,(unsigned)b,(unsigned)n,0,(unsigned)(total/cores));
  U computed=profiling?ticks():0;
  for(unsigned i=0;i<cores-1;i++){
   Mailbox *mb=&mailboxes[i];while(__atomic_load_n(&mb->done,__ATOMIC_ACQUIRE)!=req[i]){if(ticks()-start>=hz*10)return 0;idle();}
-  if(mb->result!=1)return 0;
+  if(mb->result!=1)bsp_ok=0;
  }
- if(profiling){U end=ticks();Profile *p=&profiles[op==4];p->jobs++;p->publish+=published-start;p->compute+=computed-published;p->wait+=end-computed;p->total+=end-start;}
- return 1;
+ if(profiling){U end=ticks();Profile *p=&profiles[op!=3];p->jobs++;p->publish+=published-start;p->compute+=computed-published;p->wait+=end-computed;p->total+=end-start;}
+ return bsp_ok;
 }
 static int parallel_matmul(const void *w,const float *x,float *out,U m,U k,U hz){return dispatch_ranges(3,(U)w,(U)x,(U)out,k,m,hz);}
 static int parallel_test(void){
@@ -159,3 +184,31 @@ static int parallel_test(void){
  * Wait for AP before transformer advances or reuses any buffer. */
 static int parallel_attention(U base,U pos,U scale,U heads,U hz){return dispatch_ranges(4,base,pos,scale,0,heads,hz);}
 static void ap_counts(void){for(unsigned i=0;i<online_cores-1;i++){field("APIC ID: ",aps[i].id);field("AP completed jobs: ",__atomic_load_n(&mailboxes[i].done,__ATOMIC_ACQUIRE));}}
+
+/* No IPI per matmul: transition only at inference boundaries. */
+static int ap_set_awake(unsigned cores){
+ if(!cores||cores>online_cores)return 0;
+ U hz=timer_hz(),start=ticks();if(!hz)return 0;
+ for(unsigned i=0;i<online_cores-1;i++){
+  unsigned want=i+1<cores;
+  if(__atomic_load_n(&mailboxes[i].request,__ATOMIC_ACQUIRE)!=__atomic_load_n(&mailboxes[i].done,__ATOMIC_ACQUIRE))return 0;
+  unsigned old=__atomic_exchange_n(&want_awake[i],want,__ATOMIC_ACQ_REL);
+  if(want&&!old&&!ipi(aps[i].id,0xf1))return 0;
+ }
+ for(unsigned i=0;i<online_cores-1;i++)while(__atomic_load_n(&is_awake[i],__ATOMIC_ACQUIRE)!=(i+1<cores)){
+  if(ticks()-start>hz*5)return 0;idle();
+ }
+ __atomic_store_n(&active_cores,cores,__ATOMIC_RELEASE);
+ field("AP active cores (including BSP): ",cores);field("AP transition microseconds: ",(ticks()-start)*1000000/hz);return 1;
+}
+static int ap_idle_test(void){
+ U hz=timer_hz(),r;if(!hz)return 0;
+ for(unsigned trial=0;trial<3;trial++){
+  if(!ap_set_awake(1))return 0;
+  for(unsigned c=2;c<=online_cores;c++){
+   if(!ap_set_awake(c))return 0;
+   for(unsigned i=0;i<c-1;i++)if(!mailbox_call(&mailboxes[i],1,trial,i,0,hz,&r)||r!=trial+i)return 0;
+  }
+ }
+ msg("[PASS] AP park/wake and mailbox regression\r\n");return 1;
+}

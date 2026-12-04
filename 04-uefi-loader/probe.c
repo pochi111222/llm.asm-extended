@@ -1,4 +1,4 @@
-/* v1.0.0: UEFIモデルロード、BootInfo構築、独立カーネルへの移行。 */
+/* v1.6.0: UEFIモデルロード、BootInfo構築、独立カーネルへの移行。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -102,7 +102,7 @@ static int load_model(BS *bs){
  }
  rc=bs->freepages(bounce,chunk_max/4096);if(rc){field("Bounce FreePages status: ",rc);f->close(f);bs->freepages(addr,pages);return 0;}
  f->close(f);model_root->close(model_root);if(split_mode)msg("[PASS] Split model reassembled\r\n");unsigned *h=(unsigned*)addr;U *q=(U*)addr;
- if(h[0]!=0x4c4d5341||(h[1]!=1&&h[1]!=2)||q[13]!=bytes||q[8]<128||q[8]>=q[9]||q[9]>=q[10]||q[10]>=q[12]||q[12]>=bytes){msg("Invalid ASMBIN header\r\n");return 0;}
+ if(h[0]!=0x4c4d5341||(h[1]!=1&&h[1]!=2&&h[1]!=3)||(h[1]==3&&h[28]!=2)||q[13]!=bytes||q[8]<128||q[8]>=q[9]||q[9]>=q[10]||q[10]>=q[12]||q[12]>=bytes){msg("Invalid ASMBIN header\r\n");return 0;}
  info.model_address=addr;info.model_bytes=bytes;info.model_checksum=checksum((const unsigned char*)addr,bytes);field("Model FNV1a64: ",info.model_checksum);msg("[PASS] Model loaded and header checked\r\n");return 1;
 }
 /* 独立ページテーブルとスタック。UEFI LoaderDataとして予約する。 */
@@ -142,7 +142,7 @@ static U load_kernel(BS *bs){
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v1.0.0 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v1.6.0 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=rd(0x3fd);
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -151,7 +151,7 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v1.0.0: send lowercase a to begin\r\n");
+ msg("v1.6.0: send lowercase a to begin\r\n");
  for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");

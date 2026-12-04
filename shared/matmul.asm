@@ -787,6 +787,7 @@ alignb 64
 g_fp16_scales: resd 1
 %if FAST_Q8
 alignb 64
+global q8_xq, q8_xs
 q8_xq:        resb Q8_MAX_K
 alignb 64
 q8_xs:        resb (Q8_MAX_K / 32) * 4

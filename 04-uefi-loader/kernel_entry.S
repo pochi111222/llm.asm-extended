@@ -1341,3 +1341,14 @@ exception_vectors:
     .quad exception_253
     .quad exception_254
     .quad exception_255
+
+.text
+.globl ap_wake_irq,ap_spurious_irq
+ap_wake_irq:
+    pushq %rax
+    movabs $0xfee000b0,%rax
+    movl $0,(%rax)
+    popq %rax
+    iretq
+ap_spurious_irq:
+    iretq

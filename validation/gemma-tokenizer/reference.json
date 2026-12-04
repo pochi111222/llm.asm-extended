@@ -1,0 +1,3073 @@
+{
+  "model": "google/gemma-3-270m-it",
+  "model_vocab_size": 262144,
+  "tokenizer_size": 262145,
+  "bos_token_id": 2,
+  "eos_token_id": 1,
+  "encode_decode_cases": [
+    {
+      "id": 0,
+      "input": "",
+      "input_utf8_hex": "",
+      "token_ids": [],
+      "token_ids_with_special": [
+        2
+      ],
+      "tokens": [],
+      "decoded": "",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 1,
+      "input": " ",
+      "input_utf8_hex": "20",
+      "token_ids": [
+        236743
+      ],
+      "token_ids_with_special": [
+        2,
+        236743
+      ],
+      "tokens": [
+        "▁"
+      ],
+      "decoded": " ",
+      "decoded_skip_special": " ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 2,
+      "input": "  ",
+      "input_utf8_hex": "2020",
+      "token_ids": [
+        138
+      ],
+      "token_ids_with_special": [
+        2,
+        138
+      ],
+      "tokens": [
+        "▁▁"
+      ],
+      "decoded": "  ",
+      "decoded_skip_special": "  ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 3,
+      "input": "   ",
+      "input_utf8_hex": "202020",
+      "token_ids": [
+        139
+      ],
+      "token_ids_with_special": [
+        2,
+        139
+      ],
+      "tokens": [
+        "▁▁▁"
+      ],
+      "decoded": "   ",
+      "decoded_skip_special": "   ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 4,
+      "input": "こんにちは",
+      "input_utf8_hex": "e38193e38293e381abe381a1e381af",
+      "token_ids": [
+        85141
+      ],
+      "token_ids_with_special": [
+        2,
+        85141
+      ],
+      "tokens": [
+        "こんにちは"
+      ],
+      "decoded": "こんにちは",
+      "decoded_skip_special": "こんにちは",
+      "in_model_vocab": true
+    },
+    {
+      "id": 5,
+      "input": "こんにちは！",
+      "input_utf8_hex": "e38193e38293e381abe381a1e381afefbc81",
+      "token_ids": [
+        85141,
+        237354
+      ],
+      "token_ids_with_special": [
+        2,
+        85141,
+        237354
+      ],
+      "tokens": [
+        "こんにちは",
+        "！"
+      ],
+      "decoded": "こんにちは！",
+      "decoded_skip_special": "こんにちは！",
+      "in_model_vocab": true
+    },
+    {
+      "id": 6,
+      "input": "こんにちは 世界",
+      "input_utf8_hex": "e38193e38293e381abe381a1e381af20e4b896e7958c",
+      "token_ids": [
+        85141,
+        84679
+      ],
+      "token_ids_with_special": [
+        2,
+        85141,
+        84679
+      ],
+      "tokens": [
+        "こんにちは",
+        "▁世界"
+      ],
+      "decoded": "こんにちは 世界",
+      "decoded_skip_special": "こんにちは 世界",
+      "in_model_vocab": true
+    },
+    {
+      "id": 7,
+      "input": " こんにちは ",
+      "input_utf8_hex": "20e38193e38293e381abe381a1e381af20",
+      "token_ids": [
+        79433,
+        236743
+      ],
+      "token_ids_with_special": [
+        2,
+        79433,
+        236743
+      ],
+      "tokens": [
+        "▁こんにちは",
+        "▁"
+      ],
+      "decoded": " こんにちは ",
+      "decoded_skip_special": " こんにちは ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 8,
+      "input": "おはようございます。",
+      "input_utf8_hex": "e3818ae381afe38288e38186e38194e38196e38184e381bee38199e38082",
+      "token_ids": [
+        220844,
+        37307,
+        236924
+      ],
+      "token_ids_with_special": [
+        2,
+        220844,
+        37307,
+        236924
+      ],
+      "tokens": [
+        "おはよう",
+        "ございます",
+        "。"
+      ],
+      "decoded": "おはようございます。",
+      "decoded_skip_special": "おはようございます。",
+      "in_model_vocab": true
+    },
+    {
+      "id": 9,
+      "input": "ちらし寿司の作り方を教えてください。",
+      "input_utf8_hex": "e381a1e38289e38197e5afbfe58fb8e381aee4bd9ce3828ae696b9e38292e69599e38188e381a6e3818fe381a0e38195e38184e38082",
+      "token_ids": [
+        25057,
+        237010,
+        184492,
+        236945,
+        71394,
+        142122,
+        113040,
+        15142,
+        236924
+      ],
+      "token_ids_with_special": [
+        2,
+        25057,
+        237010,
+        184492,
+        236945,
+        71394,
+        142122,
+        113040,
+        15142,
+        236924
+      ],
+      "tokens": [
+        "ちら",
+        "し",
+        "寿司",
+        "の",
+        "作り",
+        "方を",
+        "教えて",
+        "ください",
+        "。"
+      ],
+      "decoded": "ちらし寿司の作り方を教えてください。",
+      "decoded_skip_special": "ちらし寿司の作り方を教えてください。",
+      "in_model_vocab": true
+    },
+    {
+      "id": 10,
+      "input": "猫が好きです。",
+      "input_utf8_hex": "e78cabe3818ce5a5bde3818de381a7e38199e38082",
+      "token_ids": [
+        239959,
+        191062,
+        3652,
+        236924
+      ],
+      "token_ids_with_special": [
+        2,
+        239959,
+        191062,
+        3652,
+        236924
+      ],
+      "tokens": [
+        "猫",
+        "が好き",
+        "です",
+        "。"
+      ],
+      "decoded": "猫が好きです。",
+      "decoded_skip_special": "猫が好きです。",
+      "in_model_vocab": true
+    },
+    {
+      "id": 11,
+      "input": "にゃー",
+      "input_utf8_hex": "e381abe38283e383bc",
+      "token_ids": [
+        237000,
+        238225,
+        236976
+      ],
+      "token_ids_with_special": [
+        2,
+        237000,
+        238225,
+        236976
+      ],
+      "tokens": [
+        "に",
+        "ゃ",
+        "ー"
+      ],
+      "decoded": "にゃー",
+      "decoded_skip_special": "にゃー",
+      "in_model_vocab": true
+    },
+    {
+      "id": 12,
+      "input": "猫🐱",
+      "input_utf8_hex": "e78cabf09f90b1",
+      "token_ids": [
+        239959,
+        248039
+      ],
+      "token_ids_with_special": [
+        2,
+        239959,
+        248039
+      ],
+      "tokens": [
+        "猫",
+        "🐱"
+      ],
+      "decoded": "猫🐱",
+      "decoded_skip_special": "猫🐱",
+      "in_model_vocab": true
+    },
+    {
+      "id": 13,
+      "input": "🐱🐶🍣",
+      "input_utf8_hex": "f09f90b1f09f90b6f09f8da3",
+      "token_ids": [
+        248039,
+        244822,
+        249629
+      ],
+      "token_ids_with_special": [
+        2,
+        248039,
+        244822,
+        249629
+      ],
+      "tokens": [
+        "🐱",
+        "🐶",
+        "🍣"
+      ],
+      "decoded": "🐱🐶🍣",
+      "decoded_skip_special": "🐱🐶🍣",
+      "in_model_vocab": true
+    },
+    {
+      "id": 14,
+      "input": "Hello",
+      "input_utf8_hex": "48656c6c6f",
+      "token_ids": [
+        9259
+      ],
+      "token_ids_with_special": [
+        2,
+        9259
+      ],
+      "tokens": [
+        "Hello"
+      ],
+      "decoded": "Hello",
+      "decoded_skip_special": "Hello",
+      "in_model_vocab": true
+    },
+    {
+      "id": 15,
+      "input": "Hello world",
+      "input_utf8_hex": "48656c6c6f20776f726c64",
+      "token_ids": [
+        9259,
+        1902
+      ],
+      "token_ids_with_special": [
+        2,
+        9259,
+        1902
+      ],
+      "tokens": [
+        "Hello",
+        "▁world"
+      ],
+      "decoded": "Hello world",
+      "decoded_skip_special": "Hello world",
+      "in_model_vocab": true
+    },
+    {
+      "id": 16,
+      "input": " Hello world",
+      "input_utf8_hex": "2048656c6c6f20776f726c64",
+      "token_ids": [
+        26352,
+        1902
+      ],
+      "token_ids_with_special": [
+        2,
+        26352,
+        1902
+      ],
+      "tokens": [
+        "▁Hello",
+        "▁world"
+      ],
+      "decoded": " Hello world",
+      "decoded_skip_special": " Hello world",
+      "in_model_vocab": true
+    },
+    {
+      "id": 17,
+      "input": "Hello  world",
+      "input_utf8_hex": "48656c6c6f2020776f726c64",
+      "token_ids": [
+        9259,
+        138,
+        12392
+      ],
+      "token_ids_with_special": [
+        2,
+        9259,
+        138,
+        12392
+      ],
+      "tokens": [
+        "Hello",
+        "▁▁",
+        "world"
+      ],
+      "decoded": "Hello  world",
+      "decoded_skip_special": "Hello  world",
+      "in_model_vocab": true
+    },
+    {
+      "id": 18,
+      "input": "Hello world ",
+      "input_utf8_hex": "48656c6c6f20776f726c6420",
+      "token_ids": [
+        9259,
+        1902,
+        236743
+      ],
+      "token_ids_with_special": [
+        2,
+        9259,
+        1902,
+        236743
+      ],
+      "tokens": [
+        "Hello",
+        "▁world",
+        "▁"
+      ],
+      "decoded": "Hello world ",
+      "decoded_skip_special": "Hello world ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 19,
+      "input": "HELLO World",
+      "input_utf8_hex": "48454c4c4f20576f726c64",
+      "token_ids": [
+        174886,
+        4109
+      ],
+      "token_ids_with_special": [
+        2,
+        174886,
+        4109
+      ],
+      "tokens": [
+        "HELLO",
+        "▁World"
+      ],
+      "decoded": "HELLO World",
+      "decoded_skip_special": "HELLO World",
+      "in_model_vocab": true
+    },
+    {
+      "id": 20,
+      "input": "1234567890",
+      "input_utf8_hex": "31323334353637383930",
+      "token_ids": [
+        236770,
+        236778,
+        236800,
+        236812,
+        236810,
+        236825,
+        236832,
+        236828,
+        236819,
+        236771
+      ],
+      "token_ids_with_special": [
+        2,
+        236770,
+        236778,
+        236800,
+        236812,
+        236810,
+        236825,
+        236832,
+        236828,
+        236819,
+        236771
+      ],
+      "tokens": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "0"
+      ],
+      "decoded": "1234567890",
+      "decoded_skip_special": "1234567890",
+      "in_model_vocab": true
+    },
+    {
+      "id": 21,
+      "input": "3.141592653589793",
+      "input_utf8_hex": "332e313431353932363533353839373933",
+      "token_ids": [
+        236800,
+        236761,
+        236770,
+        236812,
+        236770,
+        236810,
+        236819,
+        236778,
+        236825,
+        236810,
+        236800,
+        236810,
+        236828,
+        236819,
+        236832,
+        236819,
+        236800
+      ],
+      "token_ids_with_special": [
+        2,
+        236800,
+        236761,
+        236770,
+        236812,
+        236770,
+        236810,
+        236819,
+        236778,
+        236825,
+        236810,
+        236800,
+        236810,
+        236828,
+        236819,
+        236832,
+        236819,
+        236800
+      ],
+      "tokens": [
+        "3",
+        ".",
+        "1",
+        "4",
+        "1",
+        "5",
+        "9",
+        "2",
+        "6",
+        "5",
+        "3",
+        "5",
+        "8",
+        "9",
+        "7",
+        "9",
+        "3"
+      ],
+      "decoded": "3.141592653589793",
+      "decoded_skip_special": "3.141592653589793",
+      "in_model_vocab": true
+    },
+    {
+      "id": 22,
+      "input": "ＡＢＣ１２３",
+      "input_utf8_hex": "efbca1efbca2efbca3efbc91efbc92efbc93",
+      "token_ids": [
+        239549,
+        241577,
+        240847,
+        238254,
+        238540,
+        238995
+      ],
+      "token_ids_with_special": [
+        2,
+        239549,
+        241577,
+        240847,
+        238254,
+        238540,
+        238995
+      ],
+      "tokens": [
+        "Ａ",
+        "Ｂ",
+        "Ｃ",
+        "１",
+        "２",
+        "３"
+      ],
+      "decoded": "ＡＢＣ１２３",
+      "decoded_skip_special": "ＡＢＣ１２３",
+      "in_model_vocab": true
+    },
+    {
+      "id": 23,
+      "input": "ABC123",
+      "input_utf8_hex": "414243313233",
+      "token_ids": [
+        31348,
+        236770,
+        236778,
+        236800
+      ],
+      "token_ids_with_special": [
+        2,
+        31348,
+        236770,
+        236778,
+        236800
+      ],
+      "tokens": [
+        "ABC",
+        "1",
+        "2",
+        "3"
+      ],
+      "decoded": "ABC123",
+      "decoded_skip_special": "ABC123",
+      "in_model_vocab": true
+    },
+    {
+      "id": 24,
+      "input": "ｶﾀｶﾅ",
+      "input_utf8_hex": "efbdb6efbe80efbdb6efbe85",
+      "token_ids": [
+        244317,
+        243927,
+        244317,
+        246847
+      ],
+      "token_ids_with_special": [
+        2,
+        244317,
+        243927,
+        244317,
+        246847
+      ],
+      "tokens": [
+        "ｶ",
+        "ﾀ",
+        "ｶ",
+        "ﾅ"
+      ],
+      "decoded": "ｶﾀｶﾅ",
+      "decoded_skip_special": "ｶﾀｶﾅ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 25,
+      "input": "カタカナ",
+      "input_utf8_hex": "e382abe382bfe382abe3838a",
+      "token_ids": [
+        131906,
+        123729
+      ],
+      "token_ids_with_special": [
+        2,
+        131906,
+        123729
+      ],
+      "tokens": [
+        "カタ",
+        "カナ"
+      ],
+      "decoded": "カタカナ",
+      "decoded_skip_special": "カタカナ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 26,
+      "input": "が",
+      "input_utf8_hex": "e3818c",
+      "token_ids": [
+        237053
+      ],
+      "token_ids_with_special": [
+        2,
+        237053
+      ],
+      "tokens": [
+        "が"
+      ],
+      "decoded": "が",
+      "decoded_skip_special": "が",
+      "in_model_vocab": true
+    },
+    {
+      "id": 27,
+      "input": "が",
+      "input_utf8_hex": "e3818be38299",
+      "token_ids": [
+        237116,
+        239780
+      ],
+      "token_ids_with_special": [
+        2,
+        237116,
+        239780
+      ],
+      "tokens": [
+        "か",
+        "゙"
+      ],
+      "decoded": "が",
+      "decoded_skip_special": "が",
+      "in_model_vocab": true
+    },
+    {
+      "id": 28,
+      "input": "é",
+      "input_utf8_hex": "c3a9",
+      "token_ids": [
+        236859
+      ],
+      "token_ids_with_special": [
+        2,
+        236859
+      ],
+      "tokens": [
+        "é"
+      ],
+      "decoded": "é",
+      "decoded_skip_special": "é",
+      "in_model_vocab": true
+    },
+    {
+      "id": 29,
+      "input": "é",
+      "input_utf8_hex": "65cc81",
+      "token_ids": [
+        236744,
+        238288
+      ],
+      "token_ids_with_special": [
+        2,
+        236744,
+        238288
+      ],
+      "tokens": [
+        "e",
+        "́"
+      ],
+      "decoded": "é",
+      "decoded_skip_special": "é",
+      "in_model_vocab": true
+    },
+    {
+      "id": 30,
+      "input": "日本語 English 中文 한국어",
+      "input_utf8_hex": "e697a5e69cace8aa9e20456e676c69736820e4b8ade6968720ed959ceab5adec96b4",
+      "token_ids": [
+        94951,
+        5422,
+        17346,
+        237364,
+        50413,
+        237430
+      ],
+      "token_ids_with_special": [
+        2,
+        94951,
+        5422,
+        17346,
+        237364,
+        50413,
+        237430
+      ],
+      "tokens": [
+        "日本語",
+        "▁English",
+        "▁中",
+        "文",
+        "▁한국",
+        "어"
+      ],
+      "decoded": "日本語 English 中文 한국어",
+      "decoded_skip_special": "日本語 English 中文 한국어",
+      "in_model_vocab": true
+    },
+    {
+      "id": 31,
+      "input": "A\nB\tC",
+      "input_utf8_hex": "410a420943",
+      "token_ids": [
+        236776,
+        107,
+        236799,
+        255968,
+        236780
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        107,
+        236799,
+        255968,
+        236780
+      ],
+      "tokens": [
+        "A",
+        "\n",
+        "B",
+        "\t",
+        "C"
+      ],
+      "decoded": "A\nB\tC",
+      "decoded_skip_special": "A\nB\tC",
+      "in_model_vocab": true
+    },
+    {
+      "id": 32,
+      "input": "\n",
+      "input_utf8_hex": "0a",
+      "token_ids": [
+        107
+      ],
+      "token_ids_with_special": [
+        2,
+        107
+      ],
+      "tokens": [
+        "\n"
+      ],
+      "decoded": "\n",
+      "decoded_skip_special": "\n",
+      "in_model_vocab": true
+    },
+    {
+      "id": 33,
+      "input": "\n\n\n",
+      "input_utf8_hex": "0a0a0a",
+      "token_ids": [
+        109
+      ],
+      "token_ids_with_special": [
+        2,
+        109
+      ],
+      "tokens": [
+        "\n\n\n"
+      ],
+      "decoded": "\n\n\n",
+      "decoded_skip_special": "\n\n\n",
+      "in_model_vocab": true
+    },
+    {
+      "id": 34,
+      "input": "\t\t",
+      "input_utf8_hex": "0909",
+      "token_ids": [
+        255969
+      ],
+      "token_ids_with_special": [
+        2,
+        255969
+      ],
+      "tokens": [
+        "\t\t"
+      ],
+      "decoded": "\t\t",
+      "decoded_skip_special": "\t\t",
+      "in_model_vocab": true
+    },
+    {
+      "id": 35,
+      "input": "A\r\nB",
+      "input_utf8_hex": "410d0a42",
+      "token_ids": [
+        236776,
+        251,
+        107,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        251,
+        107,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<0x0D>",
+        "\n",
+        "B"
+      ],
+      "decoded": "A\r\nB",
+      "decoded_skip_special": "A\r\nB",
+      "in_model_vocab": true
+    },
+    {
+      "id": 36,
+      "input": "A　B",
+      "input_utf8_hex": "41e3808042",
+      "token_ids": [
+        236776,
+        465,
+        366,
+        366,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        465,
+        366,
+        366,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<0xE3>",
+        "<0x80>",
+        "<0x80>",
+        "B"
+      ],
+      "decoded": "A　B",
+      "decoded_skip_special": "A　B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 37,
+      "input": "A B",
+      "input_utf8_hex": "41c2a042",
+      "token_ids": [
+        236776,
+        432,
+        398,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        432,
+        398,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<0xC2>",
+        "<0xA0>",
+        "B"
+      ],
+      "decoded": "A B",
+      "decoded_skip_special": "A B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 38,
+      "input": "A​B",
+      "input_utf8_hex": "41e2808b42",
+      "token_ids": [
+        236776,
+        237141,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        237141,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "​",
+        "B"
+      ],
+      "decoded": "A​B",
+      "decoded_skip_special": "A​B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 39,
+      "input": "A\u0000B",
+      "input_utf8_hex": "410042",
+      "token_ids": [
+        236776,
+        238,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        238,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<0x00>",
+        "B"
+      ],
+      "decoded": "A\u0000B",
+      "decoded_skip_special": "A\u0000B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 40,
+      "input": "A▁B",
+      "input_utf8_hex": "41e2968142",
+      "token_ids": [
+        236776,
+        603
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        603
+      ],
+      "tokens": [
+        "A",
+        "▁B"
+      ],
+      "decoded": "A B",
+      "decoded_skip_special": "A B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 41,
+      "input": "𠮷野家",
+      "input_utf8_hex": "f0a0aeb7e9878ee5aeb6",
+      "token_ids": [
+        478,
+        398,
+        412,
+        421,
+        238595,
+        237350
+      ],
+      "token_ids_with_special": [
+        2,
+        478,
+        398,
+        412,
+        421,
+        238595,
+        237350
+      ],
+      "tokens": [
+        "<0xF0>",
+        "<0xA0>",
+        "<0xAE>",
+        "<0xB7>",
+        "野",
+        "家"
+      ],
+      "decoded": "𠮷野家",
+      "decoded_skip_special": "𠮷野家",
+      "in_model_vocab": true
+    },
+    {
+      "id": 42,
+      "input": "􏿿",
+      "input_utf8_hex": "f48fbfbf",
+      "token_ids": [
+        482,
+        381,
+        429,
+        429
+      ],
+      "token_ids_with_special": [
+        2,
+        482,
+        381,
+        429,
+        429
+      ],
+      "tokens": [
+        "<0xF4>",
+        "<0x8F>",
+        "<0xBF>",
+        "<0xBF>"
+      ],
+      "decoded": "􏿿",
+      "decoded_skip_special": "􏿿",
+      "in_model_vocab": true
+    },
+    {
+      "id": 43,
+      "input": "",
+      "input_utf8_hex": "ee8080",
+      "token_ids": [
+        245863
+      ],
+      "token_ids_with_special": [
+        2,
+        245863
+      ],
+      "tokens": [
+        ""
+      ],
+      "decoded": "",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 44,
+      "input": "👩‍💻",
+      "input_utf8_hex": "f09f91a9e2808df09f92bb",
+      "token_ids": [
+        243767,
+        237243,
+        244862
+      ],
+      "token_ids_with_special": [
+        2,
+        243767,
+        237243,
+        244862
+      ],
+      "tokens": [
+        "👩",
+        "‍",
+        "💻"
+      ],
+      "decoded": "👩‍💻",
+      "decoded_skip_special": "👩‍💻",
+      "in_model_vocab": true
+    },
+    {
+      "id": 45,
+      "input": "❤️",
+      "input_utf8_hex": "e29da4efb88f",
+      "token_ids": [
+        29602
+      ],
+      "token_ids_with_special": [
+        2,
+        29602
+      ],
+      "tokens": [
+        "❤️"
+      ],
+      "decoded": "❤️",
+      "decoded_skip_special": "❤️",
+      "in_model_vocab": true
+    },
+    {
+      "id": 46,
+      "input": "https://example.com/?a=1&b=2",
+      "input_utf8_hex": "68747470733a2f2f6578616d706c652e636f6d2f3f613d3126623d32",
+      "token_ids": [
+        2574,
+        1411,
+        8358,
+        236761,
+        854,
+        23438,
+        236746,
+        236784,
+        236770,
+        236880,
+        236763,
+        236784,
+        236778
+      ],
+      "token_ids_with_special": [
+        2,
+        2574,
+        1411,
+        8358,
+        236761,
+        854,
+        23438,
+        236746,
+        236784,
+        236770,
+        236880,
+        236763,
+        236784,
+        236778
+      ],
+      "tokens": [
+        "https",
+        "://",
+        "example",
+        ".",
+        "com",
+        "/?",
+        "a",
+        "=",
+        "1",
+        "&",
+        "b",
+        "=",
+        "2"
+      ],
+      "decoded": "https://example.com/?a=1&b=2",
+      "decoded_skip_special": "https://example.com/?a=1&b=2",
+      "in_model_vocab": true
+    },
+    {
+      "id": 47,
+      "input": "print(\"Hello, world!\")",
+      "input_utf8_hex": "7072696e74282248656c6c6f2c20776f726c64212229",
+      "token_ids": [
+        1995,
+        885,
+        9259,
+        236764,
+        1902,
+        26577
+      ],
+      "token_ids_with_special": [
+        2,
+        1995,
+        885,
+        9259,
+        236764,
+        1902,
+        26577
+      ],
+      "tokens": [
+        "print",
+        "(\"",
+        "Hello",
+        ",",
+        "▁world",
+        "!\")"
+      ],
+      "decoded": "print(\"Hello, world!\")",
+      "decoded_skip_special": "print(\"Hello, world!\")",
+      "in_model_vocab": true
+    },
+    {
+      "id": 48,
+      "input": "def hello():\n    return 123",
+      "input_utf8_hex": "6465662068656c6c6f28293a0a2020202072657475726e20313233",
+      "token_ids": [
+        2063,
+        29104,
+        6141,
+        107,
+        140,
+        2060,
+        236743,
+        236770,
+        236778,
+        236800
+      ],
+      "token_ids_with_special": [
+        2,
+        2063,
+        29104,
+        6141,
+        107,
+        140,
+        2060,
+        236743,
+        236770,
+        236778,
+        236800
+      ],
+      "tokens": [
+        "def",
+        "▁hello",
+        "():",
+        "\n",
+        "▁▁▁▁",
+        "return",
+        "▁",
+        "1",
+        "2",
+        "3"
+      ],
+      "decoded": "def hello():\n    return 123",
+      "decoded_skip_special": "def hello():\n    return 123",
+      "in_model_vocab": true
+    },
+    {
+      "id": 49,
+      "input": "<bos>",
+      "input_utf8_hex": "3c626f733e",
+      "token_ids": [
+        2
+      ],
+      "token_ids_with_special": [
+        2,
+        2
+      ],
+      "tokens": [
+        "<bos>"
+      ],
+      "decoded": "<bos>",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 50,
+      "input": "<eos>",
+      "input_utf8_hex": "3c656f733e",
+      "token_ids": [
+        1
+      ],
+      "token_ids_with_special": [
+        2,
+        1
+      ],
+      "tokens": [
+        "<eos>"
+      ],
+      "decoded": "<eos>",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 51,
+      "input": "<unk>",
+      "input_utf8_hex": "3c756e6b3e",
+      "token_ids": [
+        3
+      ],
+      "token_ids_with_special": [
+        2,
+        3
+      ],
+      "tokens": [
+        "<unk>"
+      ],
+      "decoded": "<unk>",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 52,
+      "input": "<pad>",
+      "input_utf8_hex": "3c7061643e",
+      "token_ids": [
+        0
+      ],
+      "token_ids_with_special": [
+        2,
+        0
+      ],
+      "tokens": [
+        "<pad>"
+      ],
+      "decoded": "<pad>",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 53,
+      "input": "<start_of_turn>",
+      "input_utf8_hex": "3c73746172745f6f665f7475726e3e",
+      "token_ids": [
+        105
+      ],
+      "token_ids_with_special": [
+        2,
+        105
+      ],
+      "tokens": [
+        "<start_of_turn>"
+      ],
+      "decoded": "<start_of_turn>",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 54,
+      "input": "<end_of_turn>",
+      "input_utf8_hex": "3c656e645f6f665f7475726e3e",
+      "token_ids": [
+        106
+      ],
+      "token_ids_with_special": [
+        2,
+        106
+      ],
+      "tokens": [
+        "<end_of_turn>"
+      ],
+      "decoded": "<end_of_turn>",
+      "decoded_skip_special": "",
+      "in_model_vocab": true
+    },
+    {
+      "id": 55,
+      "input": "<image_soft_token>",
+      "input_utf8_hex": "3c696d6167655f736f66745f746f6b656e3e",
+      "token_ids": [
+        262144
+      ],
+      "token_ids_with_special": [
+        2,
+        262144
+      ],
+      "tokens": [
+        "<image_soft_token>"
+      ],
+      "decoded": "<image_soft_token>",
+      "decoded_skip_special": "",
+      "in_model_vocab": false
+    },
+    {
+      "id": 56,
+      "input": "A<mask>B",
+      "input_utf8_hex": "413c6d61736b3e42",
+      "token_ids": [
+        236776,
+        4,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        4,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<mask>",
+        "B"
+      ],
+      "decoded": "A<mask>B",
+      "decoded_skip_special": "A<mask>B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 57,
+      "input": "A<unused0>B",
+      "input_utf8_hex": "413c756e75736564303e42",
+      "token_ids": [
+        236776,
+        6,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        6,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<unused0>",
+        "B"
+      ],
+      "decoded": "A<unused0>B",
+      "decoded_skip_special": "A<unused0>B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 58,
+      "input": "A<start_of_turn>B",
+      "input_utf8_hex": "413c73746172745f6f665f7475726e3e42",
+      "token_ids": [
+        236776,
+        105,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        105,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<start_of_turn>",
+        "B"
+      ],
+      "decoded": "A<start_of_turn>B",
+      "decoded_skip_special": "AB",
+      "in_model_vocab": true
+    },
+    {
+      "id": 59,
+      "input": "A <end_of_turn> B",
+      "input_utf8_hex": "41203c656e645f6f665f7475726e3e2042",
+      "token_ids": [
+        236776,
+        236743,
+        106,
+        603
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        236743,
+        106,
+        603
+      ],
+      "tokens": [
+        "A",
+        "▁",
+        "<end_of_turn>",
+        "▁B"
+      ],
+      "decoded": "A <end_of_turn> B",
+      "decoded_skip_special": "A  B",
+      "in_model_vocab": true
+    },
+    {
+      "id": 60,
+      "input": "A<image_soft_token>B",
+      "input_utf8_hex": "413c696d6167655f736f66745f746f6b656e3e42",
+      "token_ids": [
+        236776,
+        262144,
+        236799
+      ],
+      "token_ids_with_special": [
+        2,
+        236776,
+        262144,
+        236799
+      ],
+      "tokens": [
+        "A",
+        "<image_soft_token>",
+        "B"
+      ],
+      "decoded": "A<image_soft_token>B",
+      "decoded_skip_special": "AB",
+      "in_model_vocab": false
+    },
+    {
+      "id": 61,
+      "input": "こんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちは",
+      "input_utf8_hex": "e38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381afe38193e38293e381abe381a1e381af",
+      "token_ids": [
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141
+      ],
+      "token_ids_with_special": [
+        2,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141,
+        85141
+      ],
+      "tokens": [
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは",
+        "こんにちは"
+      ],
+      "decoded": "こんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちは",
+      "decoded_skip_special": "こんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちはこんにちは",
+      "in_model_vocab": true
+    },
+    {
+      "id": 62,
+      "input": "                                                                                                                                ",
+      "input_utf8_hex": "2020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020",
+      "token_ids": [
+        167,
+        167,
+        167,
+        167,
+        140
+      ],
+      "token_ids_with_special": [
+        2,
+        167,
+        167,
+        167,
+        167,
+        140
+      ],
+      "tokens": [
+        "▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁",
+        "▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁",
+        "▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁",
+        "▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁",
+        "▁▁▁▁"
+      ],
+      "decoded": "                                                                                                                                ",
+      "decoded_skip_special": "                                                                                                                                ",
+      "in_model_vocab": true
+    },
+    {
+      "id": 63,
+      "input": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+      "input_utf8_hex": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "token_ids": [
+        137,
+        137,
+        137,
+        137,
+        110
+      ],
+      "token_ids_with_special": [
+        2,
+        137,
+        137,
+        137,
+        137,
+        110
+      ],
+      "tokens": [
+        "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+        "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+        "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+        "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+        "\n\n\n\n"
+      ],
+      "decoded": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+      "decoded_skip_special": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n",
+      "in_model_vocab": true
+    },
+    {
+      "id": 64,
+      "input": "abc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\n",
+      "input_utf8_hex": "61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a61626331323320e697a5e69cace8aa9e20f09f90b10a",
+      "token_ids": [
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107
+      ],
+      "token_ids_with_special": [
+        2,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107,
+        28180,
+        236770,
+        236778,
+        236800,
+        33375,
+        238582,
+        236743,
+        248039,
+        107
+      ],
+      "tokens": [
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n",
+        "abc",
+        "1",
+        "2",
+        "3",
+        "▁日本",
+        "語",
+        "▁",
+        "🐱",
+        "\n"
+      ],
+      "decoded": "abc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\n",
+      "decoded_skip_special": "abc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\nabc123 日本語 🐱\n",
+      "in_model_vocab": true
+    }
+  ],
+  "chat_cases": [
+    {
+      "id": 0,
+      "messages": [
+        {
+          "role": "user",
+          "content": "こんにちは"
+        }
+      ],
+      "add_generation_prompt": false,
+      "rendered": "<bos><start_of_turn>user\nこんにちは<end_of_turn>\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        85141,
+        106,
+        107
+      ]
+    },
+    {
+      "id": 0,
+      "messages": [
+        {
+          "role": "user",
+          "content": "こんにちは"
+        }
+      ],
+      "add_generation_prompt": true,
+      "rendered": "<bos><start_of_turn>user\nこんにちは<end_of_turn>\n<start_of_turn>model\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        85141,
+        106,
+        107,
+        105,
+        4368,
+        107
+      ]
+    },
+    {
+      "id": 1,
+      "messages": [
+        {
+          "role": "user",
+          "content": "ちらし寿司の作り方を教えてください。"
+        }
+      ],
+      "add_generation_prompt": false,
+      "rendered": "<bos><start_of_turn>user\nちらし寿司の作り方を教えてください。<end_of_turn>\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        25057,
+        237010,
+        184492,
+        236945,
+        71394,
+        142122,
+        113040,
+        15142,
+        236924,
+        106,
+        107
+      ]
+    },
+    {
+      "id": 1,
+      "messages": [
+        {
+          "role": "user",
+          "content": "ちらし寿司の作り方を教えてください。"
+        }
+      ],
+      "add_generation_prompt": true,
+      "rendered": "<bos><start_of_turn>user\nちらし寿司の作り方を教えてください。<end_of_turn>\n<start_of_turn>model\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        25057,
+        237010,
+        184492,
+        236945,
+        71394,
+        142122,
+        113040,
+        15142,
+        236924,
+        106,
+        107,
+        105,
+        4368,
+        107
+      ]
+    },
+    {
+      "id": 2,
+      "messages": [
+        {
+          "role": "user",
+          "content": "こんにちは"
+        },
+        {
+          "role": "assistant",
+          "content": "こんにちは！"
+        },
+        {
+          "role": "user",
+          "content": "猫は好きですか？"
+        }
+      ],
+      "add_generation_prompt": false,
+      "rendered": "<bos><start_of_turn>user\nこんにちは<end_of_turn>\n<start_of_turn>model\nこんにちは！<end_of_turn>\n<start_of_turn>user\n猫は好きですか？<end_of_turn>\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        85141,
+        106,
+        107,
+        105,
+        4368,
+        107,
+        85141,
+        237354,
+        106,
+        107,
+        105,
+        2364,
+        107,
+        239959,
+        237048,
+        31657,
+        73727,
+        237536,
+        106,
+        107
+      ]
+    },
+    {
+      "id": 2,
+      "messages": [
+        {
+          "role": "user",
+          "content": "こんにちは"
+        },
+        {
+          "role": "assistant",
+          "content": "こんにちは！"
+        },
+        {
+          "role": "user",
+          "content": "猫は好きですか？"
+        }
+      ],
+      "add_generation_prompt": true,
+      "rendered": "<bos><start_of_turn>user\nこんにちは<end_of_turn>\n<start_of_turn>model\nこんにちは！<end_of_turn>\n<start_of_turn>user\n猫は好きですか？<end_of_turn>\n<start_of_turn>model\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        85141,
+        106,
+        107,
+        105,
+        4368,
+        107,
+        85141,
+        237354,
+        106,
+        107,
+        105,
+        2364,
+        107,
+        239959,
+        237048,
+        31657,
+        73727,
+        237536,
+        106,
+        107,
+        105,
+        4368,
+        107
+      ]
+    },
+    {
+      "id": 3,
+      "messages": [
+        {
+          "role": "user",
+          "content": "  こんにちは  \n"
+        }
+      ],
+      "add_generation_prompt": false,
+      "rendered": "<bos><start_of_turn>user\nこんにちは<end_of_turn>\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        85141,
+        106,
+        107
+      ]
+    },
+    {
+      "id": 3,
+      "messages": [
+        {
+          "role": "user",
+          "content": "  こんにちは  \n"
+        }
+      ],
+      "add_generation_prompt": true,
+      "rendered": "<bos><start_of_turn>user\nこんにちは<end_of_turn>\n<start_of_turn>model\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        85141,
+        106,
+        107,
+        105,
+        4368,
+        107
+      ]
+    },
+    {
+      "id": 4,
+      "messages": [
+        {
+          "role": "system",
+          "content": "日本語で回答してください。"
+        },
+        {
+          "role": "user",
+          "content": "こんにちは"
+        }
+      ],
+      "add_generation_prompt": false,
+      "rendered": "<bos><start_of_turn>user\n日本語で回答してください。\n\nこんにちは<end_of_turn>\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        94951,
+        237007,
+        49695,
+        49391,
+        236924,
+        108,
+        85141,
+        106,
+        107
+      ]
+    },
+    {
+      "id": 4,
+      "messages": [
+        {
+          "role": "system",
+          "content": "日本語で回答してください。"
+        },
+        {
+          "role": "user",
+          "content": "こんにちは"
+        }
+      ],
+      "add_generation_prompt": true,
+      "rendered": "<bos><start_of_turn>user\n日本語で回答してください。\n\nこんにちは<end_of_turn>\n<start_of_turn>model\n",
+      "token_ids": [
+        2,
+        105,
+        2364,
+        107,
+        94951,
+        237007,
+        49695,
+        49391,
+        236924,
+        108,
+        85141,
+        106,
+        107,
+        105,
+        4368,
+        107
+      ]
+    }
+  ]
+}

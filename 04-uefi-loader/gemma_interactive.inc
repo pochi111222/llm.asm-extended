@@ -1,0 +1,77 @@
+/* STEP187: bounded text history, exact template rebuild, KV prefix reuse.
+ * No allocation after boot. Generated text is emitted after decoding the turn
+ * so byte-fallback UTF-8 sequences are not split by serial metadata. */
+static GTMessage gm[64];
+static unsigned char ghist[16384], grender[16384], ganswer[65536];
+static uint32_t gcache[GEMMA_CTX], ggen[1024];
+static unsigned gcount,gused,gpos;
+static int gstep(unsigned token,unsigned pos,int logits){
+ if(!gemma_embed(&gemma,token))return 0;
+ for(unsigned l=0;l<gemma.layers;l++)if(!gemma_forward_layer(&gemma,l,pos))return 0;
+ return !logits||gemma_finish(&gemma);
+}
+static void gclear(void){gcount=gused=gpos=0;}
+static void gemma_chat_loop(U modelbytes){
+ U hz=timer_hz(),baseline=free_bytes();int trace=0;
+ msg("Interactive Gemma3 Chat (selectable cores; /clear /mem /trace /notrace /cores /halt /help)\r\n");
+ for(;;){
+  msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input too long\r\n");continue;}if(!line[0])continue;
+  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){gclear();msg("[chat] history cleared (ctx=0/2048)\r\n");continue;}
+  if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
+  if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
+  if(eq(line,"/mem")){field("Model bytes: ",modelbytes);field("Arena bytes: ",gemma.arena_bytes);field("Allocator free bytes: ",free_bytes());msg("ctx=");dec(gpos);msg("/2048\r\n");continue;}
+  if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")||eq(line,"/cores 3")||eq(line,"/cores 4")){if(!eq(line,"/cores")){unsigned c=line[7]-'0';if(c>online_cores){msg("[cores] CPU unavailable\r\n");continue;}inference_cores=c;}msg("[cores] inference cores=");dec(inference_cores);msg("\r\n");continue;}
+  if(eq(line,"/nothink")){msg("[mode] think=0\r\n");continue;}
+  if(eq(line,"/help")||line[0]=='/'){msg("/clear /mem /trace /notrace /cores 1-4 /nothink /halt /help\r\n");continue;}
+  if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
+  unsigned len=(unsigned)str_len(line);int n=-1;
+  if(gcount+2<=64&&len<=sizeof(ghist)-gused){
+   for(unsigned i=0;i<len;i++)ghist[gused+i]=(unsigned char)line[i];
+   gm[gcount]=(GTMessage){0,ghist+gused,len};
+   int r=gt_chat_render(gm,gcount+1,1,grender,sizeof(grender));
+   if(r>=0)n=gt_encode(&gt,grender,r,gt_ids,sizeof(gt_ids)/sizeof(*gt_ids),0);
+  }
+  if(n<=0||n>=GEMMA_CTX-2||!gt_model_safe(gt_ids,n)){msg("[chat] prompt invalid or context full; use /clear\r\n");continue;}
+  /* Keep only the exact common prefix; recompute last prompt token for logits. */
+  unsigned prefix=0;while(prefix<gpos&&prefix+1<(unsigned)n&&gcache[prefix]==gt_ids[prefix])prefix++;
+  if(trace){field("TRACE_START_POS: ",prefix);token_csv("PROMPT_TOKENS:",gt_ids,n);}
+  if(!ap_set_awake(inference_cores))goto fail;
+  U jobs=parallel_jobs,att=attention_jobs;
+  U start=ticks();gpos=prefix;
+  for(unsigned i=prefix;i<(unsigned)n;i++){if(!gstep(gt_ids[i],i,i+1==(unsigned)n))goto fail;gcache[gpos++]=gt_ids[i];}
+  U pre=ticks()-start;
+  if(trace)field("PREFILL_LOGITS_FNV1A64: ",checksum((unsigned char*)gemma.logits,1048576));
+  unsigned count=0,passes=0;start=ticks();
+  while(count<1024&&gpos<GEMMA_CTX-1){
+   unsigned next=(unsigned)argmax_f32(gemma.logits,262144);
+   if(next>=262144)goto fail;
+   if(next==1||next==106)break;
+   ggen[count++]=next;
+   if(!gstep(next,gpos,1))goto fail;
+   gcache[gpos++]=next;passes++;
+  }
+  U elapsed=ticks()-start;
+  if(!ap_set_awake(1))goto fail;
+  int bytes=gt_decode(&gt,ggen,count,ganswer,sizeof(ganswer)-1,1);
+  if(bytes<0)goto fail;
+  /* Replace invalid UTF-8 bytes, and suppress NUL/control bytes on serial. */
+  unsigned w=0;
+  for(unsigned i=0;i<(unsigned)bytes;){unsigned c=ganswer[i],k=c<128?1:c>=194&&c<=223?2:c>=224&&c<=239?3:c>=240&&c<=244?4:0;int ok=k&&i+k<=(unsigned)bytes;
+   for(unsigned j=1;ok&&j<k;j++)if((ganswer[i+j]&192)!=128)ok=0;
+   if(ok&&k>=3&&((c==224&&ganswer[i+1]<160)||(c==237&&ganswer[i+1]>=160)||(c==240&&ganswer[i+1]<144)||(c==244&&ganswer[i+1]>=144)))ok=0;
+   if(!ok){put('?');ganswer[w++]='?';i++;continue;}
+   if(c<32&&c!=10&&c!=9){i++;continue;}
+   for(unsigned j=0;j<k;j++){unsigned char b=ganswer[i++];put(b);ganswer[w++]=b;}
+  }
+  msg("\r\n");if(trace)token_csv("GEN_TOKENS:",ggen,count);
+  stats("[asm-llm-os] prefill ",n-prefix,n-prefix,pre,hz);msg("\r\n");stats("[asm-llm-os] decode ",count,passes,elapsed,hz);msg("\r\n");
+  msg("[smp] parallel matmul jobs: ");dec(parallel_jobs-jobs);msg("\r\n[smp] parallel attention jobs: ");dec(attention_jobs-att);msg("\r\n");
+  gused+=len;gcount++;
+  if(w>sizeof(ghist)-gused){gclear();msg("[chat] history storage full; cleared\r\n");}
+  else{for(unsigned i=0;i<w;i++)ghist[gused+i]=ganswer[i];gm[gcount++]=(GTMessage){1,ghist+gused,w};gused+=w;}
+  msg("[chat] ctx=");dec(gpos);msg("/2048\r\n");
+  if(free_bytes()!=baseline)goto fail;
+  continue;
+ fail: msg("[FAIL] Gemma interactive inference or memory invariant\r\n");return;
+ }
+}
