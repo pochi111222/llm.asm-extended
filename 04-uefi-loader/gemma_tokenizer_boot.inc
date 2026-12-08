@@ -398,7 +398,7 @@ static const GTCase gt_cases[]={
 static int gt_equal(const void *a,const void *b,U n){const unsigned char*x=a,*y=b;while(n--)if(*x++!=*y++)return 0;return 1;}
 static int gt_boot(const void *model){
  U len=get64(model,128), bytes=gt_json_arena_bytes(len); if(!bytes)return 0;
- unsigned char *arena=allocate(bytes+128,64);if(!arena)return 0;
+ unsigned char *arena=inference_allocate(bytes+128,64);if(!arena)return 0;
  for(unsigned i=0;i<64;i++)arena[i]=arena[64+bytes+i]=0xa5;
  if(!gt_json_init_arena(&gt,(const unsigned char*)model+136,len,arena+64,bytes))return 0;
  field("Tokenizer arena bytes: ",bytes);field("Tokenizer vocab: ",gt.count);field("Tokenizer added: ",gt.nadded);

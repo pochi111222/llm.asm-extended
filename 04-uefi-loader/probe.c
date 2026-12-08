@@ -1,4 +1,4 @@
-/* v1.6.0: UEFIモデルロード、BootInfo構築、独立カーネルへの移行。 */
+/* v1.7.0-step258b-rc2: UEFIモデルロード、BootInfo構築、独立カーネルへの移行。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -8,7 +8,7 @@ typedef struct { U sig; unsigned rev,size,crc,res; } HDR;
 typedef struct OUT OUT;
 struct OUT { P reset; S (EFIAPI *print)(OUT*,C*); };
 typedef struct { HDR h; P vendor; unsigned revision; P cinhandle,cin,cout_handle; OUT *out; P errhandle,err,runtime; struct BS *bs; U config_count; P config; } ST;
-typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P after_exit[9]; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
+typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P monotonic; S (EFIAPI *stall)(U); P watchdog,connect; S (EFIAPI *disconnect)(P,P,P); S (EFIAPI *open_protocol)(P,P,P*,P,P,unsigned); P close_protocol,open_info,protocols; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 static unsigned char buf[262144] __attribute__((aligned(8)));
 static OUT *out;
@@ -18,11 +18,9 @@ static void hex(U x){ C s[19]; s[0]='0';s[1]='x'; for(int i=0;i<16;i++){unsigned
 static BOOTINFO info;
 _Static_assert(__builtin_offsetof(ST,config)==112,"UEFI configuration table offset");
 _Static_assert(__builtin_offsetof(BS,exit_boot)==232,"UEFI ABI offset");
-static void wr(unsigned short p,unsigned char v){__asm__ volatile("outb %0,%1"::"a"(v),"Nd"(p));}
-static unsigned char rd(unsigned short p){unsigned char v;__asm__ volatile("inb %1,%0":"=a"(v):"Nd"(p));return v;}
-static void serial_init(void){wr(0x3f9,0);wr(0x3fb,0x80);wr(0x3f8,1);wr(0x3f9,0);wr(0x3fb,3);wr(0x3fa,0xc7);wr(0x3fc,0x0b);}
-static void idle(void){__asm__ volatile("pause");}
-static void put(char c){for(unsigned i=0;i<1000000;i++)if(rd(0x3fd)&0x20){wr(0x3f8,c);return;}}
+#include "hal/hal_platform.h"
+static inline void idle(void){hal_idle();}
+static inline void put(char c){hal_serial_put(c);}
 static void msg(const char *s){while(*s)put(*s++);}
 static void hx(U x){msg("0x");for(int i=60;i>=0;i-=4)put("0123456789ABCDEF"[(x>>i)&15]);}
 static void field(const char *s,U x){msg(s);hx(x);msg("\r\n");}
@@ -36,6 +34,10 @@ typedef struct FS FS;
 struct FS { U rev; S (EFIAPI *root)(FS*,FILE**); };
 _Static_assert(__builtin_offsetof(BS,handle)==152,"handle ABI");
 _Static_assert(__builtin_offsetof(BS,locate)==312,"locate ABI");
+_Static_assert(__builtin_offsetof(BS,disconnect)==272,"disconnect ABI");
+_Static_assert(__builtin_offsetof(BS,open_protocol)==280,"open protocol ABI");
+#include "hal/x86_64/pci.h"
+#include "uefi_nic.inc"
 static U fileinfo[512];
 static U checksum(const unsigned char *p,U n){U h=14695981039346656037ULL;for(U i=0;i<n;i++)h=(h^p[i])*1099511628211ULL;return h;}
 /* Split format: MODEL.SPL contains one little-endian uint64 total size.
@@ -54,21 +56,123 @@ static int open_part(FILE **f,U remaining){
  if(!file_size(*f,&n)||n!=expected){(*f)->close(*f);*f=0;return 0;}
  part_left=n;field("Split part index: ",part_index++);field("Split part bytes: ",n);return 1;
 }
-static int load_model(BS *bs){
- P *handles=0; U count=0; FILE *f=0; S rc=bs->locate(2,&fs_guid,0,&count,&handles);U bytes=0;
+/* Discovery reads only the manifest and first 128 bytes, never model weights. */
+#define MODEL_CAP 16
+static struct { P handle; U bytes; unsigned split,dim,layers,version; } candidates[MODEL_CAP];
+static unsigned candidate_count;
+static U header[16];
+static int header_ok(U bytes){
+ unsigned *h=(unsigned*)header;
+ return bytes>=128 && bytes<=0x300000000ULL && h[0]==0x4c4d5341 &&
+ (h[1]==1||h[1]==2||(h[1]==3&&h[28]==2)) && header[13]==bytes &&
+ header[8]>=128 && header[8]<header[9] && header[9]<header[10] &&
+ header[10]<header[12] && header[12]<bytes;
+}
+static int inspect_volume(FILE *root,U *bytes,unsigned *split){
+ FILE *f=0; U n=0,got=8; *split=0; *bytes=0;
+ if(!root->open(root,&f,L"\\MODEL.SPL",1,0)){
+  int ok=file_size(f,&n)&&n==8&&!f->read(f,&got,bytes)&&got==8;
+  f->close(f); f=0; if(!ok||*bytes<128||*bytes>0x300000000ULL)return 0;
+  *split=1;
+  for(U i=0,left=*bytes;left;i++){
+   C name[]=L"\\M000.BIN"; name[2]='0'+i/100;name[3]='0'+i/10%10;name[4]='0'+i%10;
+   U expected=left<PART_BYTES?left:PART_BYTES;
+   if(root->open(root,&f,name,1,0))return 0;
+   int ok=file_size(f,&n)&&n==expected;
+   if(ok&&i==0){got=128;ok=!f->read(f,&got,header)&&got==128;}
+   f->close(f);f=0;if(!ok)return 0;left-=expected;
+  }
+ }else{
+  if(root->open(root,&f,L"\\MODEL.ASMBIN",1,0))return 0;
+  got=128;int ok=file_size(f,bytes)&&*bytes>=128&&!f->read(f,&got,header)&&got==128;
+  f->close(f);if(!ok)return 0;
+ }
+ return header_ok(*bytes);
+}
+static int discover_models(BS *bs){
+ P *handles=0;U count=0;candidate_count=0;
+ S rc=bs->locate(2,&fs_guid,0,&count,&handles);
  if(rc){field("Locate filesystem status: ",rc);return 0;}
  for(U i=0;i<count;i++){
-  FS *fs=0;FILE *root=0;if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;
-  if(!root->open(root,&f,L"\\MODEL.SPL",1,0)){
-   U n=0,got=8;int ok=file_size(f,&n)&&n==8&&!f->read(f,&got,&bytes)&&got==8;f->close(f);f=0;
-   if(!ok){root->close(root);bs->freepool(handles);msg("Invalid MODEL.SPL\r\n");return 0;}
-   split_mode=1;model_root=root;break;
-  }
-  if(!root->open(root,&f,L"\\MODEL.ASMBIN",1,0)){model_root=root;break;}
-  root->close(root);f=0;
+  FS *fs=0;FILE *root=0;U bytes;unsigned split;
+  if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;
+  int ok=inspect_volume(root,&bytes,&split);root->close(root);
+  if(!ok)continue;
+  if(candidate_count==MODEL_CAP){bs->freepool(handles);msg("Too many model volumes\r\n");return 0;}
+  unsigned j=candidate_count++, *h=(unsigned*)header;
+  candidates[j].handle=handles[i];candidates[j].bytes=bytes;candidates[j].split=split;
+  candidates[j].version=h[1];candidates[j].dim=h[2];candidates[j].layers=h[4];
  }
- bs->freepool(handles);if(!model_root){msg("Model not found\r\n");return 0;}
- if(!split_mode&&!file_size(f,&bytes)){f->close(f);model_root->close(model_root);return 0;}
+ bs->freepool(handles);field("Model candidates: ",candidate_count);return candidate_count!=0;
+}
+static void decimal(unsigned n){if(n>=10)decimal(n/10);put('0'+n%10);}
+/* CONFIG.INI on a non-model, non-kernel volume overrides ISO defaults.
+ * Reject ambiguous duplicate configuration volumes. */
+static char config_text[4097];
+static int read_config(BS *bs){
+ P *handles=0;U count=0;ConfigSources sources;
+ config_sources_init(&sources);info.config=config_defaults();
+ if(bs->locate(2,&fs_guid,0,&count,&handles))return 0;
+ for(U i=0;i<count;i++){
+  FS *fs=0;FILE *root=0,*f=0,*k=0;U bytes=0;unsigned split=0;
+  if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;
+  if(inspect_volume(root,&bytes,&split)){root->close(root);continue;}
+  unsigned priority=1;
+  if(!root->open(root,&k,L"\\KERNEL.ELF",1,0)){k->close(k);priority=0;}
+  if(!root->open(root,&f,L"\\CONFIG.INI",1,0)){
+   U n=0;int ok=file_size(f,&n)&&n<=4096;U got=n;
+   if(ok)ok=!f->read(f,&got,config_text)&&got==n;
+   f->close(f);config_offer(&sources,priority,config_text,n,ok);
+  }root->close(root);
+ }bs->freepool(handles);
+ if(sources.bad[0])msg("[WARN] Invalid or duplicate ISO CONFIG.INI; ignored\r\n");
+ if(sources.bad[1])msg("[WARN] Invalid or duplicate external CONFIG.INI; ignored\r\n");
+ unsigned source=config_resolve(&sources,&info.config);
+ msg(source==CONFIG_EXTERNAL?"[config] external\r\n":source==CONFIG_ISO?"[config] ISO\r\n":"[config] defaults\r\n");
+ return 1;
+}
+static unsigned select_model(void){
+ for(unsigned i=0;i<candidate_count;i++){
+  decimal(i+1);msg(". ");
+  if(candidates[i].version==3){msg("Gemma3");if(candidates[i].dim==640&&candidates[i].layers==18)msg(" 270M");else if(candidates[i].dim==1152&&candidates[i].layers==26)msg(" 1B");}
+  else {msg("Qwen-format");if(candidates[i].dim==2048&&candidates[i].layers==28)msg(" 1.7B shape");}
+  msg(" bytes=");hx(candidates[i].bytes);msg(candidates[i].split?" split\r\n":" single\r\n");
+ }
+ if(info.config.auto_select){
+  unsigned match=0,chosen=0;
+  for(unsigned i=0;i<candidate_count;i++){
+   unsigned id=candidates[i].version==3?(candidates[i].dim==640?2:candidates[i].dim==1152?3:0):(candidates[i].dim==2048?1:0);
+   if(info.config.model&&id==info.config.model){match++;chosen=i;}
+  }if(match==1)return chosen;
+  if(info.config.model)msg("[config] DefaultModel unavailable or ambiguous; manual selection\r\n");
+ }
+ if(candidate_count==1)return 0;
+ /* GUI V0.2.3 unlocks input only on a standalone asm-llm> prompt. */
+ msg("Select model number, then Enter:\r\nasm-llm> ");
+ unsigned n=0,digits=0,invalid=0;
+ for(;;){
+  unsigned char l=hal_serial_status();if(l==0xff||!(l&1)){idle();continue;}
+  unsigned char c=hal_serial_read();if(l&0x1e){invalid=1;continue;}
+  if(c=='\r'||c=='\n'){
+   /* Ignore empty CR/LF (including a queued terminal newline). */
+   if(!invalid&&!digits)continue;
+   if(!invalid&&digits&&n>=1&&n<=candidate_count){msg("\r\n");return n-1;}
+   msg("\r\nInvalid selection; retry:\r\nasm-llm> ");n=digits=invalid=0;
+  }else if(c>='0'&&c<='9'){
+   if(digits<2){n=n*10+c-'0';digits++;put(c);}else invalid=1;
+  }else if(c==8||c==127){if(digits){n/=10;digits--;msg("\b \b");}}
+  else invalid=1;
+ }
+}
+static int load_model(BS *bs){
+ FILE *f=0;S rc;U bytes=0;FS *fs=0;
+ if(!discover_models(bs)){msg("Model not found\r\n");return 0;}
+ unsigned j=select_model();field("Selected model: ",j+1);
+ if(bs->handle(candidates[j].handle,&fs_guid,(P*)&fs)||fs->root(fs,&model_root))return 0;
+ unsigned split=0;
+ if(!inspect_volume(model_root,&bytes,&split)||bytes!=candidates[j].bytes||split!=candidates[j].split){model_root->close(model_root);return 0;}
+ split_mode=split;part_index=part_left=0;
+ if(!split_mode&&model_root->open(model_root,&f,L"\\MODEL.ASMBIN",1,0)){model_root->close(model_root);return 0;}
  field("Model file bytes: ",bytes);if(bytes<128||bytes>0x300000000ULL){if(f)f->close(f);model_root->close(model_root);return 0;}
  if(split_mode){msg("[model] Split FAT32 input\r\n");if(!open_part(&f,bytes)){model_root->close(model_root);return 0;}}
  U pages=(bytes+4095)/4096, need=pages*4096, size=sizeof(buf),key=0,stride=0;unsigned ver=0;
@@ -142,23 +246,24 @@ static U load_kernel(BS *bs){
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v1.6.0 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
- unsigned char lsr=rd(0x3fd);
+ say(L"asm-llm Extended v1.7.0-step258b-rc2 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ unsigned char lsr=hal_serial_status();
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
- serial_init();
+ hal_serial_init();
  say(L"[2] COM1 initialized\r\n");
  /* 古い受信データを有限回だけ破棄する。 */
- for(unsigned i=0;i<256;i++){lsr=rd(0x3fd);if(lsr==0xff||!(lsr&1))break;(void)rd(0x3f8);}
+ for(unsigned i=0;i<256;i++){lsr=hal_serial_status();if(lsr==0xff||!(lsr&1))break;(void)hal_serial_read();}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v1.6.0: send lowercase a to begin\r\n");
- for(;;){lsr=rd(0x3fd);if(lsr!=0xff&&(lsr&1)){unsigned char c=rd(0x3f8);if(c=='a'&&!(lsr&0x1e))break;}idle();}
+ msg("v1.7.0-step258b-rc2: send lowercase a to begin\r\n");
+ for(;;){lsr=hal_serial_status();if(lsr!=0xff&&(lsr&1)){unsigned char c=hal_serial_read();if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");
+ if(!read_config(bs))goto stop;
  if(!load_model(bs)){msg("[FAIL] Model load; power off VM.\r\n");goto stop;}
  /* 16GiB identity mapの範囲内にローダー全体があることを確認する。 */
  if((U)buf+sizeof(buf)>0x400000000ULL||(U)&info+sizeof(info)>0x400000000ULL||(U)kernel_enter>=0x400000000ULL){msg("[FAIL] Loader outside identity map\r\n");goto stop;}
- U cr4;__asm__ volatile("mov %%cr4,%0":"=r"(cr4));
+ U cr0,cr4;hal_control_read(&cr0,&cr4);
  if(cr4&(1ULL<<12)){msg("[FAIL] Five-level paging unsupported\r\n");goto stop;}
  if(!prepare_kernel(bs)){msg("[FAIL] Kernel allocation\r\n");goto stop;}
  U entry=load_kernel(bs); if(!entry){msg("[FAIL] ELF load\r\n");goto stop;}
@@ -175,13 +280,27 @@ S EFIAPI efi_main(P image, ST *st){
  }
  U ap=0x8000;if(!bs->allocpages(2,2,1,&ap))info.ap_page=ap;
  field("ACPI RSDP: ",info.rsdp);field("Reserved AP page: ",info.ap_page);
+ if(info.config.network)uefi_nic_handoff(bs,image,&info.nic);
  S rc=0; unsigned ver=0; U size,key,stride;
  /* 最終マップ取得から離脱まで、他のUEFIサービスを呼ばない。 */
  for(unsigned attempt=0;attempt<8;attempt++){
   size=sizeof(buf);key=0;stride=0;
   rc=bs->map(&size,buf,&key,&stride,&ver);
   if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){msg("GetMemoryMap failed\r\n");field("status: ",rc);goto stop;}
-  info.magic=0x4c4c4d424f4f5431ULL;info.version=4;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
+  /* Reset per retry, then mark only the admitted PCI hole pages UC. */
+  if(info.nic.stage==FW_NIC_MAP||info.nic.stage==FW_NIC_READY){
+   info.nic.stage=FW_NIC_MAP;
+   U lo=info.nic.base&~0x1fffffULL,hi=(info.nic.base+info.nic.size+0x1fffffULL)&~0x1fffffULL;
+   volatile U *t=(volatile U*)tables;
+   /* Undo any retry's added attributes, not the original FE window. */
+   for(U a=lo;a<hi;a+=0x200000ULL)if(a<0xfe000000ULL)t[(2+a/0x40000000ULL)*512+(a/0x200000ULL)%512]&=~24ULL;
+   if(fw_nic_map_range(&info.nic,buf,size,stride)){
+    for(U a=lo;a<hi;a+=0x200000ULL)t[(2+a/0x40000000ULL)*512+(a/0x200000ULL)%512]|=24;
+    info.nic.stage=FW_NIC_READY;
+   }
+   field("[fw-net] final map stage: ",info.nic.stage);
+  }
+  info.magic=0x4c4c4d424f4f5431ULL;info.version=6;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
   msg("[5] Final map acquired; calling ExitBootServices\r\n");
   rc=bs->exit_boot(image,key);
   if(!rc)goto exited;
@@ -190,7 +309,19 @@ S EFIAPI efi_main(P image, ST *st){
  msg("ExitBootServices failed\r\n");field("status: ",rc);goto stop;
  exited:
  /* ここから先はUEFIサービスを一切使用しない。独自ページテーブル・スタックへ移行する。 */
- __asm__ volatile("cli" ::: "memory");
+ hal_irq_disable();
+ if(info.nic.stage==FW_NIC_READY||info.nic.stage==FW_NIC_MAP){
+  unsigned bdf=info.nic.bdf;
+  struct pci_control p={.read=hal_pci_read,.write16=hal_pci_write16,.nic={bdf>>8,(bdf>>3)&31,bdf&7,info.nic.device,info.nic.base}};
+  if(!pci_handoff_identity(&p)||(hal_pci_read(0,p.nic.bus,p.nic.dev,p.nic.fn,4)&7)){
+   info.nic.stage=FW_NIC_POST_EXIT;
+   msg("[fw-net] changed at ExitBootServices; reject NIC\r\n");
+   /* A previously claimed device must not DMA into the kernel allocator. */
+   if(pci_handoff_identity(&p)&&!pci_handoff_command(&p,0,&info.nic.command_after)){
+    msg("[FATAL] NIC could not be disabled after ExitBootServices\r\n");goto stop;
+   }
+  }
+ }
  msg("[PASS] ExitBootServices\r\n");
  field("BootInfo address: ",(U)&info);
  msg("Switching CR3 and stack\r\n");

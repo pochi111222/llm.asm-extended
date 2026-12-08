@@ -12,13 +12,14 @@ typedef struct {
  const unsigned char *embedding;
  const float *final_norm;
  GemmaLayer layer[26];
- unsigned dim,hidden,layers;
+ unsigned dim,hidden,layers,context;
  unsigned long long sizes[13],kv_bytes;
  float embed_scale;
  float *k,*v,*x,*residual,*normed,*q,*key,*value,*attn,*gate,*up,*scores,*logits;
  unsigned long long arena_bytes;
  void *arena;
 } GemmaRuntime;
+int gemma_init_context(GemmaRuntime *,const void *,unsigned long long,void *(*)(unsigned long long,unsigned long long),unsigned);
 int gemma_init(GemmaRuntime *r,const void *model,unsigned long long bytes,void *(*alloc)(unsigned long long,unsigned long long));
 int gemma_embed(GemmaRuntime *r,unsigned token);
 void gemma_rmsnorm(float *out,const float *x,const float *w,unsigned n);

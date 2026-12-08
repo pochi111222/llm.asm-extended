@@ -1,0 +1,17 @@
+[Runtime]
+ContextSize=2048
+Cores=1
+MaxTokens=1024
+[Boot]
+ModelSelect=MENU
+DefaultModel=AUTO
+[Network]
+Enabled=0
+DHCP=1
+; Optional fixed address / DHCP fallback (zero means unset)
+IPAddress=0.0.0.0
+SubnetMask=0.0.0.0
+Gateway=0.0.0.0
+[Web]
+Enabled=0
+Port=8080

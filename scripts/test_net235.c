@@ -1,0 +1,4 @@
+#include <assert.h>
+#include <stdio.h>
+#include "../04-uefi-loader/net/ipv4.h"
+int main(void){unsigned char a[64]={0},b[64]={0},mac[6]={2,1,2,3,4,5},ip[4]={192,168,1,2};net_copy(a,mac,6);a[6]=2;a[11]=9;net_put16(a+12,0x800);unsigned char *h=a+14;h[0]=0x45;net_put16(h+2,29);h[8]=32;h[9]=1;h[12]=192;h[13]=168;h[14]=1;h[15]=3;net_copy(h+16,ip,4);h[20]=8;h[24]=12;h[28]=99;net_put16(h+22,net_checksum(h+20,9));net_put16(h+10,net_checksum(h,20));assert(net_echo_reply(a,43,mac,ip,b,64)==60);assert(b[34]==0&&b[38]==12&&b[42]==99&&b[30]==192&&b[33]==3);assert(!net_checksum(b+14,20)&&!net_checksum(b+34,9));assert(!net_echo_reply(a,42,mac,ip,b,64));assert(!net_echo_reply(a,43,mac,ip,b,59));h[28]^=1;assert(!net_echo_reply(a,43,mac,ip,b,64));h[28]^=1;h[6]=32;net_put16(h+10,0);net_put16(h+10,net_checksum(h,20));assert(!net_echo_reply(a,43,mac,ip,b,64));puts("PASS: IPv4 ICMP echo, odd checksum, truncation, capacity, corruption, fragmentation");}

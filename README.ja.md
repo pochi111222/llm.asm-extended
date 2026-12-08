@@ -1,110 +1,36 @@
 # asm-llm OS Extended
 
-**v1.6.0 — 複数モデル対応研究リリース** / Bears Education Lab.
+**v1.7.0 FINAL — STEP259 RC3 正式凍結版（2026年12月8日）** / Bears Education Lab.
 
-[English](README.md) | [構築手順](04-uefi-loader/BUILD-v160.md) | [検証記録](04-uefi-loader/VALIDATION-v160.md)
+[English](README.md) | [構築・操作](docs/v170/BUILD_AND_RUN.md) | [設計](docs/v170/DESIGN.md) | [試験成績](docs/v170/ACCEPTANCE.md) | [制約](docs/v170/LIMITATIONS.md)
 
-Alexey Fateev氏の[llm.asm](https://github.com/alesha-pro/llm.asm)を基に、ゲスト内でLinux等の汎用OSを使用せずにLLM推論を実行するx86-64ベアメタルOSの研究開発版です。既存NASM推論エンジンを再利用しています。
+Alexey Fateev氏の[llm.asm](https://github.com/alesha-pro/llm.asm)を基にした、x86-64ベアメタルLLM推論OSです。独立したゲストカーネルはLinux等の汎用OSや外部TCP/IPスタックを実行時に必要としません。UEFIはExitBootServices前に利用し、Windows/WSLは構築・試験ホストとして利用します。
 
-## Gemma 3・複数モデル対応（v1.6.0）
+## v1.7.0の研究成果
 
-従来のQwen3に加え、Gemma 3 270M ITおよび1B ITに対応しました。
-ASMBIN v3（Q8_0、FP16スケール）を使用し、
-検証済みの2種類のGemmaモデル構成を共通の推論エンジンで処理します。
+- 動的仮想ページマッピング・解放・再利用、複数物理領域、AP TLB同期。
+- x86-64依存部のHAL分離（ARM対応ではありません）。
+- Qwen3 1.7B、Gemma 3 270M、Gemma 3 1Bの起動時モデル選択。選択したモデルだけをロードします。
+- CONFIG.INIの優先順位（外部ディスク→ISO→内部既定値）と異常時のフォールバック。
+- e1000、ARP、IPv4、DHCP・固定IP、TCP、HTTP、JSON、SSE、ブラウザ日本語対話、限定的OpenAI互換API。
+- シリアル対話、1〜4コア推論、ホスト・ビルド・実VM回帰試験。
 
-- UTF-8による自由入力・日本語対話
-- Gemma BPE Tokenizer
-- 会話履歴・KVキャッシュの共通接頭辞再利用
-- 1～4コアの選択と並列推論
-- 行列演算・Attention・出力射影の並列化
-- 推論時のAP起動と終了後の休止
-- オプションによる起動・数値・SMP自動検証
-- 検証済み3モデル共通のUEFI ISO
+## 利用方法
 
-[構築手順](04-uefi-loader/BUILD-v160.md) |
-[検証記録](04-uefi-loader/VALIDATION-v160.md) |
-[ASMBIN v3仕様](ASMBIN-v3-gemma.md) |
-[Windows GUI v023](tools/windows/README-v023.md)
+[構築・操作ガイド](docs/v170/BUILD_AND_RUN.md)を参照してください。VMware UEFI、Secure Boot OFF、8 GiB VM、4 vCPU、ホストオンリーe1000の構成で検証しました。SSE2、AVX、AVX2、FMA、F16C、XSAVEを必要とします。モデルデータ・VMDKは配布対象外です。
 
-### v1.6.0の検証結果
+通常版ISOは[GitHub Release](https://github.com/pochi111222/llm.asm-extended/releases/tag/ext-v1.7.0)（公開後）から取得するか、`bash 04-uefi-loader/build.sh` で構築できます。
 
-| モデル | コンテキスト | 検証状況 |
-|---|---:|---|
-| Qwen3 1.7B | 2048 | 回帰試験成功 |
-| Gemma 3 270M IT | 2048 | 回帰試験成功 |
-| Gemma 3 1B IT | 2048 | 新規対応・検証成功 |
+**ネットワークは既定OFFです。認証・TLSなしの研究用実装なので、隔離されたホストオンリー環境だけで使用してください。**
 
-Gemma 3 1Bの主な検証結果：
+## 最終試験成績
 
-- モデル340テンソルの変換検証：全件PASS
-- Tokenizer検証：335/335 PASS
-- コア数間の生成判定比較：138/138一致
-- Linux・独自OS間の生成判定比較：46/46一致
-- 比較対象のLogitsに非有限値なし
-- 対話試験前後のアロケータ空き容量に変化なし
+ビルド6/6、3モデル統合84/84、起動時数値回帰384/384、Gemma専用数値回帰46/46、FP32サンプル11,822/11,822、Web UI 7/7、最終受入4/4。4種類のISOは試験ホストでハッシュ照合・保存しました。試験済みバイナリとの同一性を保つため、バナーとISO名はRC3のままです。
 
-各生成判定では262,144個のLogitsを対象に
-FNV-1a64ハッシュを計算し、選択Token IDとともに比較しました。
-全要素の直接ビット比較や公式推論との完全互換性を
-証明するものではありません。
+数値再現性と生成品質は別の評価です。独立したPyTorch/Hugging Face参照推論との再比較、長期耐久、物理PC、他NIC、ARMは未検証です。公開版には試験成績の集計を含め、生のログ・画像は含めません。
 
-### 推論性能の測定例
+## 著作権・ライセンス
 
-正式版v1.6.0 ISOでの4コアDecode速度：
+上流：[llm.asm](https://github.com/alesha-pro/llm.asm)（Alexey Fateev氏）。拡張研究の当初基準コミットは `48feccbfd57cb669440f31ff64958d95bb8b848e`。[LICENSE](LICENSE)の原著作者表示とMIT許諾文を保持します。モデルのライセンスは別途遵守してください。
 
-| モデル | 生成速度（tok/s） |
-|---|---:|
-| Gemma 3 270M IT | 122.15 |
-| Gemma 3 1B IT | 22.18 |
-| Qwen3 1.7B | 22.20 |
-
-Windows上のVMware（8GiB、4 vCPU）における
-「こんにちは」の測定結果です。
-測定条件を統一した比較ベンチマークではありません。
-
-### 数値演算の再現性と公式推論環境との互換性
-
-Gemma移植過程で、FP32とFP64のRMSNorm積算精度の違いによって浮動小数点値が変化し、観測した量子化境界ではQ8活性値の整数値にも差が生じました。また、Python（NumPy）参照実装とC・NASM実装の丸め処理、演算順序、近似演算等の違いによりLogitsが変化し、greedy推論で選択されるToken IDが異なる現象を確認しました。Tokenizerの語彙ID割当が変わったわけではありません。各演算差の寄与は完全には分離できていません。
-
-「ちらし寿司の作り方を教えてください。」の生成位置27では、同じ先行トークン列に対して独自OSが28737（「があります」）、NumPy参照実装が237051（「を」）を選択しました。STEP 178aでは参照側の1位と独自OS選択候補（2位）のLogit差は0.418692でした。独自OS側の競合候補のLogitは未取得です。この結果は演算実装への感度を示すもので、生成品質の優劣を示すものではありません。
-
-STEP 178bでは同一C・NASM推論実装をLinuxと独自OSで実行し、46生成位置すべてで全Logits（各262,144個）のFNV-1a64ハッシュ、サンプルのビット表現、選択Token IDが一致しました。サンプル相対RMSEは0、メモリ保護と再実行検査もPASSでした。同一履歴を入力した環境間再現性の検証であり、独立したアルゴリズムの正当性や公式推論との完全互換性を保証するものではありません。
-
-数値演算の再現性は必ずしも生成品質の優位性を意味しません。多くのモデルがPyTorch等のフレームワークで学習・調整・評価されていることから、将来的には高速NASM実装の利点を維持しつつ、公式Hugging Face/PyTorch推論実装との数値互換性向上を研究します。生成品質、数値精度、速度、メモリ、電力効率を別々に評価し、互換性重視・精度重視の演算モードを検討します。現版では未実装です。
-
-推論エンジンは検証済みですが、レシピは未検証です。
-
-## 主な研究成果
-
-- **4GiB物理メモリ境界の突破**：64ビット複数領域アロケータ、高位RAMへのモデル・KVキャッシュ配置を8GiB VMで確認。2MiBページで先頭16GiBの物理アドレス空間を恒等マッピングします。
-- **UEFIネイティブ化**：独立ELFカーネル、ExitBootServices、独自ページテーブル・スタック・GDT・IDT。
-- **マルチコア推論**：1～4コア選択、xAPIC/MADT、メールボックス、行列演算とAttentionの並列化。
-- **分割モデルロード**：FAT32の単一ファイル制限を回避する1GiB単位の分割ロード。
-
-## 対応状況と制約
-
-| 項目 | 状況 |
-|---|---|
-| VMware UEFI / 8GiB / 4 vCPU | 動作確認済み |
-| 4GiB以上の物理アドレス利用 | 動作確認済み |
-| 16GiB未満の物理アドレス空間マッピング | 実装済み・全域未検証 |
-| 16GiB搭載環境 | 動作未確認 |
-| 16GiB以上の物理アドレス | 未対応 |
-| Qwen3-1.7B Q8_0 FP16 scale ASMBIN v2 | 動作確認済み |
-| 分割ロード（1,838,448,832バイト） | 動作確認済み |
-| 4GiB超モデルデータロード | 対応実装済み・動作未確認 |
-| 4GiB超モデル推論 | 未検証・モデル形状固定等の制約あり |
-| x86-64物理実機 | 対応を想定した実装済み・動作未確認 |
-| ARM / Raspberry Pi | 将来の研究課題 |
-
-16GiBは搭載RAM容量ではなく物理アドレスの上限です。予約領域を除くため全RAMの利用は保証しません。ローダーは最大12GiBのサイズを受理しますが、4～16GiB内の単一連続RAM領域が必要です。任意モデル対応ではありません。アロケータの解放・並行割当・領域横断割当は未実装です。
-
-## 構築と検証
-
-[構築手順](04-uefi-loader/BUILD-v160.md)を参照してください。モデルは別途準備します。v1.0.0の4コア試験では生成775トークン、19.15 tok/sを記録しました。単発測定であり、統制された性能評価ではありません。
-
-## 著作権とライセンス
-
-上流は[llm.asm](https://github.com/alesha-pro/llm.asm)、基準コミットは `48feccbfd57cb669440f31ff64958d95bb8b848e` です。[LICENSE](LICENSE)の原著作者表示とMIT許諾文を保持しています。モデルのライセンスは別途確認してください。
-
-研究開発：[Bears Education Lab.](https://www.bears-education-lab.com/)。研究用ソフトウェアであり、生成内容の正確性は保証しません。
+研究開発：[Bears Education Lab.](https://www.bears-education-lab.com/)。研究用ソフトウェアであり、生成結果の正しさを保証しません。旧版の文書は過去の記録です。

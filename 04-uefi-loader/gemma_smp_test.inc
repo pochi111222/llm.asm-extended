@@ -17,7 +17,7 @@ static int gemma_smp_test(void){
     if(!gemma_embed(&gemma,token))return 0;
     for(unsigned l=0;l<gemma.layers;l++){
      if(!gemma_forward_layer(&gemma,l,pos))return 0;
-     U off=((U)l*GEMMA_CTX+pos)*256;
+     U off=((U)l*gemma.context+pos)*256;
      U h=checksum((unsigned char*)gemma.x,4ULL*gemma.dim)^checksum((unsigned char*)(gemma.k+off),1024)^checksum((unsigned char*)(gemma.v+off),1024);
      if(c==1)smp_layer_hash[test][pos][l]=h;else if(h!=smp_layer_hash[test][pos][l]){field("Mismatch position: ",pos);field("Mismatch layer: ",l);return 0;}
     }
@@ -35,7 +35,7 @@ static int gemma_smp_test(void){
    if(c==1)smp_counts[test]=count;else if(count!=smp_counts[test])return 0;
    if(c>1&&(! (parallel_jobs-jobs)||!(attention_jobs-att)))return 0;
    p=(U)gemma.arena;for(unsigned i=0;i<13;i++){for(unsigned j=0;j<8;j++)if(((U*)p)[j]!=0xA55A39C7D24E81B6ULL||((U*)(p+64+sizes[i]))[j]!=0xA55A39C7D24E81B6ULL)return 0;p+=sizes[i]+128;}
-   for(unsigned l=0;l<gemma.layers;l++){U off=((U)l*GEMMA_CTX+pos+1)*256;U bytes=(GEMMA_CTX-pos-1ULL)*1024;if(!zero_range((U)(gemma.k+off),bytes)||!zero_range((U)(gemma.v+off),bytes))return 0;}
+   for(unsigned l=0;l<gemma.layers;l++){U off=((U)l*gemma.context+pos+1)*256;U bytes=(gemma.context-pos-1ULL)*1024;if(!zero_range((U)(gemma.k+off),bytes)||!zero_range((U)(gemma.v+off),bytes))return 0;}
    if(free_bytes()!=baseline)return 0;
    field("SMP_CASE: ",test);field("SMP_COUNT: ",count);field("SMP_MATMUL_JOBS: ",parallel_jobs-jobs);field("SMP_ATTN_JOBS: ",attention_jobs-att);
    stats("SMP_TEST total ",pos+1,pos+1,elapsed,hz);msg("\r\n[PASS] Gemma SMP case hashes, tokens, guards and future KV\r\n");

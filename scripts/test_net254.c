@@ -1,0 +1,7 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "../04-uefi-loader/net/json.h"
+#define J(s) json_validate(s,sizeof(s)-1)
+#define H(s) http_parse(s,sizeof(s)-1,&r)
+int main(void){struct http_request r;const char *s="POST /v1/chat/completions HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\n{}";for(unsigned i=0;i<strlen(s);i++)assert(http_parse(s,i,&r)==0);assert(http_parse(s,strlen(s),&r)==1&&r.length==2&&r.consumed==strlen(s));assert(H("GET / HTTP/1.1\r\nHost: x\r\n\r\n")==1);assert(H("GET / HTTP/1.1\r\n\r\n")==-400);assert(H("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n")==-400);assert(H("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")==-501);assert(H("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 32769\r\n\r\n")==-413);assert(J("{\"messages\":[{\"content\":\"日本語\\ud83d\\ude00\"}],\"n\":-1.2e+3}"));assert(!J("[1,]"));assert(!J("01"));assert(!J("1e"));assert(!J("\"\\ud800\""));assert(!J("\"\xc0\x80\""));assert(!J("\"\xed\xa0\x80\""));assert(!J("true false"));char b[256];struct http_writer w={b,sizeof b,0,0};unsigned i=0;const char *u="\"\\u65e5\\ud83d\\ude00\"";assert(json_string(u,strlen(u),&i,&w)&&w.n==7&&!memcmp(b,"日😀",7));w.n=0;assert(json_quote(&w,"日本\n\"",8));assert(json_validate(b,w.n));assert(http_response(b,sizeof b,200,"OK","application/json",2));assert(!http_response(b,5,200,"OK","application/json",2));puts("PASS: HTTP framing, split input, limits, ambiguous lengths; JSON grammar, UTF-8, surrogate pairs, encoding");}

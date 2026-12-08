@@ -4,15 +4,15 @@ static U rd64(const unsigned char *p){U v=0;for(unsigned i=0;i<8;i++)v|=(U)p[i]<
 static unsigned rd32(const unsigned char *p){return (unsigned)rd64(p)&0xffffffffu;}
 static U align64(U x){return (x+63)&~63ULL;}
 /* Caller must first validate the complete v3 header with gemma_layout. */
-int gemma_init(GemmaRuntime *r,const void *model,U bytes,void *(*alloc)(U,U)){
+int gemma_init_context(GemmaRuntime *r,const void *model,U bytes,void *(*alloc)(U,U),unsigned context){
  const unsigned char *b=model;
- if(!r||!b||!alloc||bytes<128)return 0;
+ if(!r||!b||!alloc||bytes<128||context<512||context>GEMMA_CTX||context%16)return 0;
  U e=rd64(b+72),l=rd64(b+80),s=rd64(b+88),f=rd64(b+96);
  unsigned d=rd32(b+8),h=rd32(b+12),n=rd32(b+16);
  if(!((d==640&&h==2048&&n==18)||(d==1152&&h==6912&&n==26)))return 0;
  if(rd32(b)!=0x4c4d5341||rd32(b+4)!=3||rd32(b+20)!=4||rd32(b+24)!=1||rd32(b+28)!=256||rd32(b+32)!=262144||rd32(b+36)!=2048||rd32(b+60)!=7||rd64(b+104)!=bytes)return 0;
  if(((e|l|f|s|bytes)&63)||e<128||e>=l||l>=f||f>=bytes||!s||s>(f-l)/n||l-e!=262144ULL*(d+d/16)||f-l!=n*s||bytes-f!=align64(4ULL*d))return 0;
- r->dim=d;r->hidden=h;r->layers=n;r->kv_bytes=(U)n*GEMMA_CTX*256*4;
+ r->dim=d;r->hidden=h;r->layers=n;r->context=context;r->kv_bytes=(U)n*context*256*4;
  float df=(float)d; __asm__("sqrtss %1,%0":"=x"(r->embed_scale):"x"(df));
  r->embedding=b+e;r->final_norm=(const float*)(b+f);
  const unsigned nd[]={d,256,256,d,d,d};
@@ -26,13 +26,15 @@ int gemma_init(GemmaRuntime *r,const void *model,U bytes,void *(*alloc)(U,U)){
  }
  /* Full-position FP32 KV cache, then aligned scratch vectors. */
  float **slots[]={&r->k,&r->v,&r->x,&r->residual,&r->normed,&r->q,&r->key,&r->value,&r->attn,&r->gate,&r->up,&r->scores,&r->logits};
- const U sizes[]={r->kv_bytes,r->kv_bytes,d*4,d*4,d*4,1024*4,256*4,256*4,1024*4,h*4,h*4,GEMMA_CTX*4,262144*4};
+ const U sizes[]={r->kv_bytes,r->kv_bytes,d*4,d*4,d*4,1024*4,256*4,256*4,1024*4,h*4,h*4,context*4,262144*4};
  for(unsigned i=0;i<13;i++)r->sizes[i]=sizes[i];
  U total=0;for(unsigned i=0;i<13;i++)total=align64(total)+sizes[i]+128;
  r->arena_bytes=align64(total);r->arena=alloc(r->arena_bytes,64);if(!r->arena)return 0;
  U p=0;for(unsigned i=0;i<13;i++){p=align64(p);*slots[i]=(float*)((unsigned char*)r->arena+p+64);p+=sizes[i]+128;}
  return 1;
 }
+
+int gemma_init(GemmaRuntime *r,const void *model,U bytes,void *(*alloc)(U,U)){return gemma_init_context(r,model,bytes,alloc,GEMMA_CTX);}
 
 /* Reuse the original FP16-scale Q8_0 decoder. */
 extern void dequant_row_q8_0(const void *,float *,U);
@@ -79,7 +81,7 @@ int gemma_qkv(GemmaRuntime *r,unsigned layer){
 }
 /* Q/K must be normalized before calling; rotation is in place. */
 int gemma_rope(GemmaRuntime *r,unsigned layer,unsigned pos){
- if(!r||layer>=r->layers||pos>=GEMMA_CTX)return 0;
+ if(!r||layer>=r->layers||pos>=r->context)return 0;
  double freq[128];float c[128],s[128];
  init_rope_freqs(freq,256,(layer%6==5)?1000000.0f:10000.0f);
  compute_rope_cs(c,s,freq,128,pos);
@@ -90,18 +92,18 @@ int gemma_rope(GemmaRuntime *r,unsigned layer,unsigned pos){
 
 /* Full-position cache: [layer][position][head dimension]. */
 int gemma_cache_store(GemmaRuntime *r,unsigned layer,unsigned pos){
- if(!r||layer>=r->layers||pos>=GEMMA_CTX)return 0;
- U off=((U)layer*GEMMA_CTX+pos)*256;
+ if(!r||layer>=r->layers||pos>=r->context)return 0;
+ U off=((U)layer*r->context+pos)*256;
  for(unsigned d=0;d<256;d++){r->k[off+d]=r->key[d];r->v[off+d]=r->value[d];}
  return 1;
 }
 extern float fast_expf_scalar(float);
 int gemma_attention_range(GemmaRuntime *r,unsigned layer,unsigned pos,unsigned h0,unsigned h1){
- if(!r||layer>=r->layers||pos>=GEMMA_CTX)return 0;
+ if(!r||layer>=r->layers||pos>=r->context)return 0;
  if(h0>h1||h1>4)return 0;
  float scores[GEMMA_CTX];
  unsigned start=(layer%6!=5 && pos>=512)?pos-511:0;
- const float *k=r->k+(U)layer*GEMMA_CTX*256,*v=r->v+(U)layer*GEMMA_CTX*256;
+ const float *k=r->k+(U)layer*r->context*256,*v=r->v+(U)layer*r->context*256;
  for(unsigned h=h0;h<h1;h++){
   const float *q=r->q+h*256;float *out=r->attn+h*256;
   float peak=-3.402823466e38f;
@@ -176,7 +178,7 @@ int gemma_post_mlp(GemmaRuntime *r,unsigned layer){
 }
 /* Sequential caller owns cache positions; pos=0 starts a new sequence. */
 int gemma_forward_layer(GemmaRuntime *r,unsigned l,unsigned pos){
- if(!r||l>=r->layers||pos>=GEMMA_CTX)return 0;
+ if(!r||l>=r->layers||pos>=r->context)return 0;
  gemma_rmsnorm(r->normed,r->x,r->layer[l].norm[0],r->dim);
  if(!gemma_qkv(r,l))return 0;
  gemma_diag("RAWQ",r->q,1024,0);gemma_diag("RAWK",r->key,256,0);gemma_diag("RAWV",r->value,256,0);

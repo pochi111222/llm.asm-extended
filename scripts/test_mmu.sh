@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+cc -std=c11 -Wall -Wextra -Werror -O2 scripts/test_mmu.c 04-uefi-loader/physical_memory.c 04-uefi-loader/hal/x86_64/mmu.c -o "$t/test"
+"$t/test"
+cc -std=c11 -Wall -Wextra -Werror -ffreestanding -mno-red-zone -c 04-uefi-loader/hal/x86_64/mmu.c -o "$t/mmu.o"

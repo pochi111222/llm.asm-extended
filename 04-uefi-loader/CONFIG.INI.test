@@ -1,0 +1,13 @@
+[Runtime]
+ContextSize=512
+Cores=4
+MaxTokens=32
+[Boot]
+ModelSelect=AUTO
+DefaultModel=GEMMA270
+[Network]
+Enabled=0
+DHCP=1
+[Web]
+Enabled=0
+Port=8080

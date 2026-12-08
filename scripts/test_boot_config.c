@@ -1,0 +1,4 @@
+#include <assert.h>
+#include <stdio.h>
+#include "../04-uefi-loader/boot_config.h"
+int main(void){BootConfig c=config_defaults();assert(c.context==2048&&c.cores==1&&c.max_tokens==1024);char a[]="[Runtime]\r\n ContextSize = 512\r\nCores=4\nMaxTokens=32\n[Boot]\nModelSelect=AUTO\nDefaultModel=GEMMA1B\n[Web]\nPort=65535\n";assert(config_parse(a,&c)&&c.context==512&&c.cores==4&&c.max_tokens==32&&c.auto_select&&c.model==3&&c.port==65535);char b[]="[Runtime]\nCores=2\nContextSize=511";assert(!config_parse(b,&c)&&c.cores==4);char d[]="[Web]\nPort=999999999999999999";assert(!config_parse(d,&c));char e[]="[Boot]\nDefaultModel=unknown";assert(!config_parse(e,&c));char f[]="[Runtime]\nCore=2";assert(!config_parse(f,&c));char g[]="[Runtime]\nContextSize=513";assert(!config_parse(g,&c));puts("PASS: defaults, valid config, atomic rejection, overflow, unknown model/key");}
