@@ -13,17 +13,22 @@ static int gstep(unsigned token,unsigned pos,int logits){
 static void gclear(void){gcount=gused=gpos=0;}
 static void gemma_chat_loop(U modelbytes){
  U hz=timer_hz(),baseline=free_bytes();int trace=0;
- msg("Interactive Gemma3 Chat (selectable cores; /clear /mem /net /trace /notrace /cores /halt /help)\r\n");
+ msg("Interactive Gemma3 Chat (selectable cores; /clear /mem /cpu /backend /bench /net /trace /notrace /cores /halt /help)\r\n");
  for(;;){
   msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input rejected\r\n");continue;}if(!line[0])continue;
   if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){gclear();msg("[chat] history cleared (ctx=0/");dec(runtime_config.context);msg(")\r\n");continue;}
   if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
   if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
+  if(eq(line,"/cpu")){cpu_report();continue;}
+  if(eq(line,"/backend")){numeric_report();continue;}
+  if(eq(line,"/bench")){cpu_bench(1);continue;}
   if(eq(line,"/net")){network_report();continue;}
-  if(eq(line,"/mem")){field("Model bytes: ",modelbytes);field("Arena bytes: ",gemma.arena_bytes);field("Allocator free bytes: ",free_bytes());vm_report();msg("ctx=");dec(gpos);put('/');dec(runtime_config.context);msg("\r\n");continue;}
-  if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")||eq(line,"/cores 3")||eq(line,"/cores 4")){if(!eq(line,"/cores")){unsigned c=line[7]-'0';if(c>online_cores){msg("[cores] CPU unavailable\r\n");continue;}inference_cores=c;}msg("[cores] inference cores=");dec(inference_cores);msg("\r\n");continue;}
+  if(eq(line,"/mem")){field("Model bytes: ",modelbytes);field("Arena bytes: ",gemma.arena_bytes);field("KV cache bytes: ",2*gemma.kv_bytes);field("Attention scratch bytes: ",gemma.sizes[11]);field("Allocator free bytes: ",free_bytes());vm_report();msg("ctx=");dec(gpos);put('/');dec(runtime_config.context);msg("\r\n");continue;}
+  {unsigned requested;int cmd=cpu_command(line,inference_cores,online_cores,&requested);
+   if(cmd){if(cmd<0){msg("[cores] CPU unavailable or invalid count\r\n");continue;}inference_cores=requested;msg("[cores] inference cores=");dec(inference_cores);msg(" online=");dec(online_cores);msg("\r\n");continue;}}
+
   if(eq(line,"/nothink")){msg("[mode] think=0\r\n");continue;}
-  if(eq(line,"/help")||line[0]=='/'){msg("/clear /mem /net /trace /notrace /cores 1-4 /nothink /halt /help\r\n");continue;}
+  if(eq(line,"/help")||line[0]=='/'){msg("/clear /mem /cpu /backend /bench /net /trace /notrace /cores 1-32 /nothink /halt /help\r\n");continue;}
   if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
   unsigned len=(unsigned)str_len(line);int n=-1;
   if(gcount+2<=64&&len<=sizeof(ghist)-gused){
@@ -32,7 +37,7 @@ static void gemma_chat_loop(U modelbytes){
    int r=gt_chat_render(gm,gcount+1,1,grender,sizeof(grender));
    if(r>=0)n=gt_encode(&gt,grender,r,gt_ids,sizeof(gt_ids)/sizeof(*gt_ids),0);
   }
-  if(n<=0||n>=runtime_config.context-2||!gt_model_safe(gt_ids,n)){msg("[chat] prompt invalid or context full; use /clear\r\n");continue;}
+  if(n<=0||n>=runtime_config.context-2||!gt_text_safe(gt_ids,n,gemma.vocab)){msg("[chat] prompt invalid or context full; use /clear\r\n");continue;}
   /* Keep only the exact common prefix; recompute last prompt token for logits. */
   unsigned prefix=0;while(prefix<gpos&&prefix+1<(unsigned)n&&gcache[prefix]==gt_ids[prefix])prefix++;
   if(trace){field("TRACE_START_POS: ",prefix);token_csv("PROMPT_TOKENS:",gt_ids,n);}
@@ -42,11 +47,11 @@ static void gemma_chat_loop(U modelbytes){
   U start=ticks();gpos=prefix;
   for(unsigned i=prefix;i<(unsigned)n;i++){if(!gstep(gt_ids[i],i,i+1==(unsigned)n))goto fail;gcache[gpos++]=gt_ids[i];network_pump();}
   U pre=ticks()-start;
-  if(trace)field("PREFILL_LOGITS_FNV1A64: ",checksum((unsigned char*)gemma.logits,1048576));
+  if(trace)field("PREFILL_LOGITS_FNV1A64: ",checksum((unsigned char*)gemma.logits,4ULL*gemma.vocab));
   unsigned count=0,passes=0;start=ticks();
   while(count<runtime_config.max_tokens&&gpos<runtime_config.context-1){
-   unsigned next=(unsigned)argmax_f32(gemma.logits,262144);
-   if(next>=262144)goto fail;
+   unsigned next=gemma.vocab==262144?(unsigned)argmax_f32(gemma.logits,262144):gt_text_argmax(gemma.logits,gemma.vocab);
+   if(!gt_text_safe(&next,1,gemma.vocab))goto fail;
    if(next==1||next==106)break;
    ggen[count++]=next;
    if(!gstep(next,gpos,1))goto fail;

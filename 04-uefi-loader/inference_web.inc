@@ -25,7 +25,7 @@ static int run_model(void *ctx,const struct chat_history *h,const char *text,uns
   for(unsigned i=0;i<h->count;i++){const struct chat_message *m=h->msg+i;web_gm[i]=(GTMessage){m->role,(const unsigned char*)text+m->offset,m->length};}
   int r=gt_chat_render(web_gm,h->count,1,web_render,sizeof web_render);
   n=r<0?-1:gt_encode(&gt,web_render,r,web_ids,sizeof web_ids/sizeof *web_ids,0);
-  if(n<=0||!gt_model_safe(web_ids,n))return 0;
+  if(n<=0||!gt_text_safe(web_ids,n,gemma.vocab))return 0;
  }else{
   n=qwen_history_tokens(h,text,web_ids,sizeof web_ids/sizeof *web_ids,tok_encode_bpe);
   if(n<=0)return 0;
@@ -43,8 +43,8 @@ static int run_model(void *ctx,const struct chat_history *h,const char *text,uns
   network_pump();if(!sink(opaque,0,0))goto done;
  }
  while(count<limit&&pos+2<seq){
-  unsigned next=(unsigned)argmax_f32(is_gemma?gemma.logits:(float*)C(BUF_LOGITS),is_gemma?262144:C(VOCAB_SIZE));
-  if(next>=(is_gemma?262144:C(VOCAB_SIZE)))goto done;
+  unsigned next=is_gemma&&gemma.vocab==262208?gt_text_argmax(gemma.logits,gemma.vocab):(unsigned)argmax_f32(is_gemma?gemma.logits:(float*)C(BUF_LOGITS),is_gemma?gemma.vocab:C(VOCAB_SIZE));
+  if(is_gemma?!gt_text_safe(&next,1,gemma.vocab):next>=C(VOCAB_SIZE))goto done;
   if(is_gemma?(next==1||next==106):(next==C(EOS_1)||next==C(EOS_2))){stop=1;break;}
   if(is_gemma){
    int bytes=gt_decode(&gt,&next,1,web_decoded,sizeof web_decoded,1);

@@ -9,6 +9,9 @@ typedef struct { const unsigned char *pool; const GTToken *tokens; const uint32_
 int gt_encode(const GT*,const unsigned char*,size_t,uint32_t*,size_t,int);
 int gt_decode(const GT*,const uint32_t*,size_t,unsigned char*,size_t,int);
 int gt_model_safe(const uint32_t*,size_t);
+int gt_4b_text_profile(const GT*);
+int gt_text_safe(const uint32_t*,size_t,unsigned);
+uint32_t gt_text_argmax(const float*,unsigned);
 size_t gt_json_arena_bytes(size_t);
 int gt_json_init_arena(GT*,const unsigned char*,size_t,void*,size_t);
 #endif

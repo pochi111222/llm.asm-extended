@@ -2,6 +2,7 @@
 ContextSize=2048
 Cores=1
 MaxTokens=1024
+NumericBackend=FAST
 [Boot]
 ModelSelect=MENU
 DefaultModel=AUTO

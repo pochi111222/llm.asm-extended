@@ -396,11 +396,12 @@ static const GTCase gt_cases[]={
 {g64_in,g64_dec,g64_skip,g64_ids,g64_bos,704,704,704,288,289,1},
 };
 static int gt_equal(const void *a,const void *b,U n){const unsigned char*x=a,*y=b;while(n--)if(*x++!=*y++)return 0;return 1;}
-static int gt_boot(const void *model){
- U len=get64(model,128), bytes=gt_json_arena_bytes(len); if(!bytes)return 0;
+static int gt_boot(const void *model,unsigned vocab){
+ U offset=get64(model,64),len=get64(model,offset), bytes=gt_json_arena_bytes(len); if(!bytes)return 0;
  unsigned char *arena=inference_allocate(bytes+128,64);if(!arena)return 0;
  for(unsigned i=0;i<64;i++)arena[i]=arena[64+bytes+i]=0xa5;
- if(!gt_json_init_arena(&gt,(const unsigned char*)model+136,len,arena+64,bytes))return 0;
+ if(!gt_json_init_arena(&gt,(const unsigned char*)model+offset+8,len,arena+64,bytes))return 0;
+ if(vocab==262208&&!gt_4b_text_profile(&gt))return 0;
  field("Tokenizer arena bytes: ",bytes);field("Tokenizer vocab: ",gt.count);field("Tokenizer added: ",gt.nadded);
  if(!BOOT_SELFTEST){
   for(unsigned i=0;i<64;i++)if(arena[i]!=0xa5||arena[64+bytes+i]!=0xa5)return 0;

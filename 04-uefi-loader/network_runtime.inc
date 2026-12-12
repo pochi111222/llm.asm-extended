@@ -54,8 +54,12 @@ static void network_start(BOOTINFO *bi,const char *model,int is_gemma){
  struct pci_aperture aperture;
  if(pci_bar0_probe(&netpci,hal_pci_write32,1,&aperture)!=1||aperture.base!=bi->nic.base||aperture.size!=bi->nic.size)goto rejected;
  net_diag="MMIO map/RAM overlap";
+ /* The firmware changes cache attributes on whole 2 MiB pages. Check
+  * those same pages against allocator, identity mapping and cache policy. */
+ U mmio_lo=aperture.base&~0x1fffffULL;
+ U mmio_hi=(aperture.base+aperture.size+0x1fffffULL)&~0x1fffffULL;
  if(!fw_nic_map_range(&bi->nic,(void*)bi->map_address,bi->map_bytes,bi->descriptor_bytes)||
-    !mmu_identity_device(&vm_test_mmu,aperture.base,aperture.size))goto rejected;
+    !mmu_identity_device(&vm_test_mmu,mmio_lo,mmio_hi-mmio_lo))goto rejected;
  net_diag="MMIO cache policy";
  if(!hal_cache_read_snapshot(&netcache)){
   unsigned a,b,c,d;hal_cpuid(0,0,&a,&b,&c,&d);field("[cache] basic max: ",a);
@@ -67,7 +71,7 @@ static void network_start(BOOTINFO *bi,const char *model,int is_gemma){
  field("[cache] PAT: ",netcache.pat);field("[cache] PAT index3: ",(netcache.pat>>24)&255);
  field("[cache] MTRR_DEF_TYPE: ",netcache.def);field("[cache] physical bits: ",netcache.bits);
  field("[cache] variable count: ",netcache.count);
- enum cache_uc_result cache_result=cache_uc_check(&netcache,3,aperture.base,aperture.size);
+ enum cache_uc_result cache_result=cache_uc_check(&netcache,3,mmio_lo,mmio_hi-mmio_lo);
  field("[cache] UC admission result: ",cache_result);
  if(cache_result!=CACHE_UC_OK){
   for(unsigned i=0;i<netcache.count;i++)if(netcache.mask[i]&0x800){

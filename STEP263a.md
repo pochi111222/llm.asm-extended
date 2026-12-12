@@ -1,0 +1,20 @@
+# v1.8.0 STEP263a — memory and boot robustness (development checkpoint)
+
+Base: user source `v180-step262-source.zip` + accepted P0 STEP262 NIC overlay. STEP261 short-generation investigation is deferred by user agreement until final acceptance; STEP262 number was consumed by P0 NIC compatibility. This checkpoint begins original memory/Watchdog/4 GiB-boundary scope. No change to frozen v1.7.0, model formats/weights, network ownership or FAST arithmetic.
+
+## Changes
+- UEFI Boot Services watchdog is explicitly disabled after COM1 setup and before the serial wait; EFI_UNSUPPORTED means no timer, other errors stop. This is not a runtime watchdog. Existing 64-bit EFI ABI offsets are asserted.
+- Model-load memory planning extracts and validates descriptor sizes, page alignment and overflow, rejects overlapping candidate RAM descriptors (including reserved regions), preserves high-memory first-fit policy, reports required aligned size, total usable high RAM and largest contiguous extent. Model still requires one contiguous high RAM region inside existing 16 GiB identity map; no new >16 GiB support or fragmented model loading. More than 4 GiB of model file is tested synthetically, not with actual model weights. Existing split-FAT loader is unchanged in format. Selected load failure paths close file/root and release allocations; no claim of general cleanup of all firmware resources.
+- Dynamic VM backing uses the full requested extent if available, otherwise the largest available aligned fragment instead of repeatedly halving the request. Existing exact ownership, rollback, page zeroing, 64-record and 64-chunk limits remain. `/mem` adds low/high free bytes, largest free extent, free/used extent counts; prior lines remain.
+- Existing fixed 16 GiB identity limit, 4-core ceiling, workspace/context limits and VM record/chunk capacity remain unchanged. Next work: broader memory capacity/diagnostics as needed, dynamic CPU/workspace, FAST/COMPAT and HAL separation. VM/regression acceptance is deferred to v1.8 FIX, not silently waived.
+
+## Evidence
+- New portable GCC/Clang UBSan tests and existing physical allocator test: PASS on x86-64 build host. Cases include exact 4B model size (4157245760), >4GiB synthetic request, crossing 4GiB, 16GiB clipping, malformed/overlapping descriptor, fragmented allocation, exact release, OOM unchanged. These are synthetic descriptors, not actual UEFI maps.
+- Existing VM memory manager and MMU host tests: PASS.
+- UEFI PE link and four C/GAS kernel variants relocatable link: PASS. NASM unresolved; not a complete ISO build.
+- STEP259 cumulative host suite timed out in this environment after STEP257b. Partial log retained; not PASS. STEP260 cumulative suite not rerun. Full ISO/actual watchdog behavior/real-model VM/VMware and ARM host execution remain unverified. No NASM or xorriso here.
+
+## Apply and build (Surface WSL)
+Extract ZIP in ~/baremetal/tmp. Apply via python3 step263a/apply_step263a.py ~/baremetal/src/llm.asm-extended-gemma. Branch dev-v180 and STEP262 overlay hashes required. All changed files checked before any write; no Git reset/commit, no overwrite of altered sources, no automatic VM launch. Existing model and media left untouched. Reapplication allowed. Backup prior working state separately if desired; this is not a transactional filesystem update.
+
+From repo: bash scripts/test_step263a_host.sh (portable tests, GCC/Clang; use CC_LIST=gcc if Clang UBSan runtime absent, note skipped compiler). Then UEFI_OUT_DIR=build/step263a bash 04-uefi-loader/build.sh. Existing lab filename retained. Full VM and cumulative regressions may be scheduled for final FIX. If testing now, specify ISO_FILE=$PWD/build/step263a/asm-llm-ext-v1.8.0-step260-lab.iso to existing STEP262 launcher with previous config/model; stop previous QEMU first. Do not replace known-good STEP262 ISO. Expected new logs: [fw] Watchdog disable status, [mem] Model required bytes, [mem] High conventional total, [mem] High largest extent, and new /mem fields.

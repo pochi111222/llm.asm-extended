@@ -1,36 +1,50 @@
 # asm-llm OS Extended
 
-**v1.7.0 FINAL — STEP259 RC3 正式凍結版（2026年12月8日）** / Bears Education Lab.
+**v1.8.0 FINAL — 2026-12-12 / Bears Education Lab.**
 
-[English](README.md) | [構築・操作](docs/v170/BUILD_AND_RUN.md) | [設計](docs/v170/DESIGN.md) | [試験成績](docs/v170/ACCEPTANCE.md) | [制約](docs/v170/LIMITATIONS.md)
+[English](README.md) | [導入・操作](00_README_FINAL.md) | [リリースノート](RELEASE_V180.md) | [試験成績](TEST_STATUS_V180.md)
 
-Alexey Fateev氏の[llm.asm](https://github.com/alesha-pro/llm.asm)を基にした、x86-64ベアメタルLLM推論OSです。独立したゲストカーネルはLinux等の汎用OSや外部TCP/IPスタックを実行時に必要としません。UEFIはExitBootServices前に利用し、Windows/WSLは構築・試験ホストとして利用します。
+Alexey Fateev氏の[llm.asm](https://github.com/alesha-pro/llm.asm)を基に、ゲスト内でLinux等の汎用OSを使用せずにLLM推論を実行するx86-64ベアメタルOSの研究開発版です。既存NASM推論エンジンをFAST標準バックエンドとして維持します。
 
-## v1.7.0の研究成果
+## 主な研究成果
 
-- 動的仮想ページマッピング・解放・再利用、複数物理領域、AP TLB同期。
-- x86-64依存部のHAL分離（ARM対応ではありません）。
-- Qwen3 1.7B、Gemma 3 270M、Gemma 3 1Bの起動時モデル選択。選択したモデルだけをロードします。
-- CONFIG.INIの優先順位（外部ディスク→ISO→内部既定値）と異常時のフォールバック。
-- e1000、ARP、IPv4、DHCP・固定IP、TCP、HTTP、JSON、SSE、ブラウザ日本語対話、限定的OpenAI互換API。
-- シリアル対話、1〜4コア推論、ホスト・ビルド・実VM回帰試験。
+- Qwen3 1.7B、Gemma 3 270M・1B・4Bの対話型テキスト推論。
+- UEFI、独立ELFカーネル、物理メモリ管理、CPU物理アドレス幅と128GiBの上限に従う動的恒等マッピング。
+- xAPIC/MADTに基づく最大32CPU（BSP含む）の管理、オンラインCPU内での推論コア選択。
+- モデル形状・コンテキストに応じたワークスペース計画、ヘッド単位のAttention scratch。
+- シリアル・Web UI・OpenAI互換API、SSE、推論排他、起動時のモデル選択・CONFIG.INI、QEMU NIC互換性改善。
+- `/cpu`、`/bench`、`/backend`、`/mem`、`/net` の診断、実験的COMPAT演算バックエンド。
 
-## 利用方法
+## 検証結果
 
-[構築・操作ガイド](docs/v170/BUILD_AND_RUN.md)を参照してください。VMware UEFI、Secure Boot OFF、8 GiB VM、4 vCPU、ホストオンリーe1000の構成で検証しました。SSE2、AVX、AVX2、FMA、F16C、XSAVEを必要とします。モデルデータ・VMDKは配布対象外です。
+| 試験 | 合格 |
+|---|---:|
+| VMware通信統合（270M） | 43/43 |
+| VMwareモデル回帰（270M FAST/COMPAT・1B FAST） | 24/24 |
+| ARMホスト上QEMU x86-64（270M・Qwen 1.7B・4B FAST） | 24/24 |
+| x86-64 WSL1累積ホスト試験 | 41/41（初回34＋再試験7） |
+| ARM64 WSL2新規ホスト試験 | 7/7（x86固有部分SKIPあり） |
 
-通常版ISOは[GitHub Release](https://github.com/pochi111222/llm.asm-extended/releases/tag/ext-v1.7.0)（公開後）から取得するか、`bash 04-uefi-loader/build.sh` で構築できます。
+VMでの実推論は1・2・4コア。128GiBは物理アドレス空間の設計上限であり搭載RAM容量の保証ではありません。32CPU・大容量境界はホストシミュレーションでの確認です。ARM上のQEMUはx86エミュレーションであり、ARMネイティブOSではありません。
 
-**ネットワークは既定OFFです。認証・TLSなしの研究用実装なので、隔離されたホストオンリー環境だけで使用してください。**
+## 導入
 
-## 最終試験成績
+[正式版利用手順](00_README_FINAL.md)を参照してください。受入済みISOのSHA-256:
 
-ビルド6/6、3モデル統合84/84、起動時数値回帰384/384、Gemma専用数値回帰46/46、FP32サンプル11,822/11,822、Web UI 7/7、最終受入4/4。4種類のISOは試験ホストでハッシュ照合・保存しました。試験済みバイナリとの同一性を保つため、バナーとISO名はRC3のままです。
+`d626d87e2935e52d5cefc552fd308289acf986c75bfc554200b279908f240235`
 
-数値再現性と生成品質は別の評価です。独立したPyTorch/Hugging Face参照推論との再比較、長期耐久、物理PC、他NIC、ARMは未検証です。公開版には試験成績の集計を含め、生のログ・画像は含めません。
+標準設定はContextSize=2048、Cores=1、MaxTokens=1024、NumericBackend=FAST、ネットワーク/Web無効です。実際の生成長は残りコンテキストにも依存します。モデルは別途準備し、ライセンスを遵守してください。認証・TLSのない研究用Web/APIは隔離環境でのみ利用してください。
 
-## 著作権・ライセンス
+## 数値演算の再現性と公式推論環境との互換性
 
-上流：[llm.asm](https://github.com/alesha-pro/llm.asm)（Alexey Fateev氏）。拡張研究の当初基準コミットは `48feccbfd57cb669440f31ff64958d95bb8b848e`。[LICENSE](LICENSE)の原著作者表示とMIT許諾文を保持します。モデルのライセンスは別途遵守してください。
+v1.3.0 STEP178bで同一C/NASM実装のLinux・独自OS間46生成位置の全Logitsハッシュ一致を確認しました。v1.8.0のCOMPATはQ8重みをFP32展開した射影演算の参照バックエンドで、公式Hugging Face/PyTorch推論全体の互換実装ではありません。FASTとの差は研究対象です。数値再現性・生成品質・速度・メモリ・電力効率を分けて評価します。詳細な研究記録の履歴は旧タグ `ext-v1.7.0` に保存されています。
 
-研究開発：[Bears Education Lab.](https://www.bears-education-lab.com/)。研究用ソフトウェアであり、生成結果の正しさを保証しません。旧版の文書は過去の記録です。
+## 制約
+
+Gemma 4Bはテキストのみ。モデルロードには連続物理メモリ領域が必要です。任意モデル対応、ARM64/NPU、実行中のモデル入替、コンテキスト拡張、物理PCでの動作保証はありません。詳しくは[リリースノート](RELEASE_V180.md)。
+
+## 著作権とライセンス
+
+上流は[llm.asm](https://github.com/alesha-pro/llm.asm)、基準コミット `48feccbfd57cb669440f31ff64958d95bb8b848e`。[LICENSE](LICENSE)の原著作者表示とMIT許諾文を保持します。モデルのライセンスは別途確認してください。
+
+研究開発：[Bears Education Lab.](https://www.bears-education-lab.com/)。研究用ソフトウェアであり生成内容の正確性は保証しません。

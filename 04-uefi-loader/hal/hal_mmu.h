@@ -20,6 +20,8 @@ int mmu_identity_device(struct mmu *,pm_addr base,pm_addr size);
 int mmu_map_device(struct mmu *,pm_addr va,pm_addr pa);
 int mmu_unmap(struct mmu *,pm_addr va,pm_addr *pa);
 int mmu_lookup(struct mmu *,pm_addr va,pm_addr *pa,int *writable);
+/* Set once at boot before any page table operations; default for legacy host tests. */
+int x86_identity_set_limit(pm_addr limit);
 void *x86_identity_access(pm_addr pa);
 void x86_invalidate_local(pm_addr va);
 #endif

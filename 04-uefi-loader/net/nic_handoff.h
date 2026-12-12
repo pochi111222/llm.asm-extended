@@ -32,11 +32,16 @@ static inline int pci_handoff_command(struct pci_control *p,unsigned decode,unsi
  unsigned got=p->read(p->ctx,n.bus,n.dev,n.fn,4);*actual=got&65535U;
  return got!=~0U&&*actual==want&&pci_handoff_identity(p);
 }
-/* Deliberately limited to the 32-bit PCI hole; the final firmware map and
- * identity page attributes must independently admit the rounded window. */
+/* Candidate 32-bit PCI apertures on VMware and Q35 (2–4 GiB).
+ * This is not proof of a PCI hole: the final firmware map must exclude
+ * RAM across every rounded 2 MiB page, and the kernel revalidates it. */
 static inline int fw_nic_window(unsigned long long base,unsigned long long size){
  return size>=0x20000ULL&&!(size&(size-1))&&!(base&(size-1))&&
- base>=0xc0000000ULL&&base<0x100000000ULL&&size<=0x100000000ULL-base&&size<=0x2000000ULL;
+ base>=0x80000000ULL&&base<0x100000000ULL&&size<=0x100000000ULL-base&&size<=0x2000000ULL;
+}
+/* EFI_SUCCESS or EFI_NOT_FOUND permits attempting (not granting) claim. */
+static inline int fw_nic_disconnect_allows_claim(unsigned long long status){
+ return status==0||status==0x800000000000000eULL;
 }
 struct fw_nic_io {void *ctx;int (*read)(void*,unsigned,unsigned*);int (*write)(void*,unsigned,unsigned);int (*stall)(void*,unsigned);};
 static inline int fw_nic_read(struct fw_nic_io io,unsigned reg,unsigned *v){return io.read(io.ctx,reg,v)&&*v!=~0U;}

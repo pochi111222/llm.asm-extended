@@ -15,6 +15,7 @@ typedef U S;
 #define EFIAPI __attribute__((ms_abi))
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 #include "bootinfo.h"
+#include "cpu_topology.h"
 #include "hal/hal_platform.h"
 static inline void idle(void){hal_idle();}
 static inline void put(char c){hal_serial_put(c);}
@@ -53,7 +54,9 @@ static int exception_init(void){
  test_state=2;test_bp();test_state=0;if(!seen_bp)return 0;msg("[PASS] BP exception recovered\r\n");return 1;
 }
 /* Conventional Memory のみを管理する。低位1MiBとMMIO窓は除外。 */
-#define LIMIT 0x400000000ULL
+#include "identity_plan.h"
+static U identity_limit;
+#define LIMIT identity_limit
 #define HIGH 0x100000000ULL
 #define MAX_REGIONS 64
 struct region { U base,cur,end; };
@@ -75,7 +78,7 @@ static int allocator_init(BOOTINFO *bi){
   if(a<0x100000)a=0x100000;
   if(a>=b)continue;
   /* 予約済み領域との重複は異常として停止。 */
-  if(overlaps(a,b,bi->model_address,bi->model_bytes)||overlaps(a,b,bi->kernel_cr3,18*4096)||overlaps(a,b,bi->stack_base,65536)||overlaps(a,b,(U)bi,sizeof(*bi))||overlaps(a,b,bi->map_address,bi->map_bytes))return 0;
+  if(overlaps(a,b,bi->model_address,bi->model_bytes)||overlaps(a,b,bi->kernel_cr3,bi->identity_table_pages*4096)||overlaps(a,b,bi->stack_base,65536)||overlaps(a,b,(U)bi,sizeof(*bi))||overlaps(a,b,bi->map_address,bi->map_bytes))return 0;
   /* ELFの実使用範囲はリンカシンボルから取得。 */
   extern char kernel_end;
   if(overlaps(a,b,0x2000000,(U)&kernel_end-0x2000000))return 0;
@@ -168,23 +171,36 @@ void *sys_mmap_anon(U n){void *p=inference_allocate(n,64);return p?p:(void*)~0UL
 U sys_munmap(void *p,U n){return inference_release(p,n);}
 static void vm_report(void){
  U bytes=0,count=0;for(unsigned i=0;i<VM_CAP;i++)if(vm_test_manager.records[i].base){bytes+=vm_test_manager.records[i].pages*4096;count++;}
+ field("[mem] Identity limit: ",LIMIT);
  field("VM mapped data bytes: ",bytes);field("VM allocations: ",count);field("VM physical free bytes: ",vm_live_free());
+ if(vm_live){struct pm_stats st;pm_get_stats(&vm_test_pm,&st);
+  field("[mem] Low free bytes: ",st.low_bytes);field("[mem] High free bytes: ",st.high_bytes);
+  field("[mem] Largest physical extent: ",st.largest_bytes);field("[mem] Free physical extents: ",st.free_extents);
+  field("[mem] Used physical extents: ",st.used_extents);
+ }
+
 }
 extern float dot_f32_avx2(const float*,const float*,U);
 extern void matmul_set_fp16(U);
 extern void dequant_row_q8_0(const void*,float*,U);
 extern unsigned cpu_vector_test(void);
-static int cpu_init(void){
- unsigned a,b,c,d;cpuid(0,0,&a,&b,&c,&d);if(a<13)return 0;
- cpuid(1,0,&a,&b,&c,&d);field("CPUID.1 ECX: ",c);field("CPUID.1 EDX: ",d);
- if((d&0x07000001U)!=0x07000001U||(c&0x34001000U)!=0x34001000U)return 0;
- cpuid(7,0,&a,&b,&c,&d);field("CPUID.7 EBX: ",b);if(!(b&32))return 0;
- cpuid(13,0,&a,&b,&c,&d);if((a&7)!=7)return 0;
- U cr0,cr4;hal_control_read(&cr0,&cr4);
- hal_simd_enable(cr0,cr4);
- U xcr0=hal_xcr0();field("XCR0: ",xcr0);if(xcr0!=7)return 0;
- hal_fp_reset();
- if(!cpu_vector_test())return 0;msg("[PASS] SSE2 AVX AVX2 FMA F16C execution\r\n");return 1;
+#include "cpu_features.h"
+static struct cpu_caps boot_cpu;
+static int cpu_init(int bsp){
+ struct cpu_caps cap={0};
+ unsigned a,b,c,d;cpuid(0,0,&a,&b,&c,&d);cap.max_leaf=a;if(a<13)return 0;
+ cpuid(1,0,&a,&b,&c,&d);cap.ecx1=c;cap.edx1=d;field("CPUID.1 ECX: ",c);field("CPUID.1 EDX: ",d);
+ cpuid(7,0,&a,&b,&c,&d);cap.ebx7=b;field("CPUID.7 EBX: ",b);
+ cpuid(13,0,&a,&b,&c,&d);cap.xstate=a;
+ cap.hardware=cpu_hardware(cap);if(!cpu_fast_candidate(cap))return 0;
+ U cr0,cr4;hal_control_read(&cr0,&cr4);hal_simd_enable(cr0,cr4);
+ cpuid(1,0,&a,&b,&c,&d);cap.osxsave=!!(c&(1U<<27));
+ hal_control_read(&cr0,&cr4);if(!cap.osxsave||!(cr4&(1ULL<<18)))return 0;
+ cap.xcr0=hal_xcr0();field("XCR0: ",cap.xcr0);
+ cap.usable=cpu_usable(cap,cr0,cr4);
+ if(cap.xcr0!=7||(cap.usable&CPU_FAST_REQUIRED)!=CPU_FAST_REQUIRED)return 0;
+ hal_fp_reset();cap.executed=!!cpu_vector_test();
+ if(!cap.executed)return 0;if(bsp)boot_cpu=cap;msg("[PASS] SSE2 AVX AVX2 FMA F16C execution\r\n");return 1;
 }
 static int runtime_test(void){
  float *p=sys_mmap_anon(4096);if((U)p==~0ULL||((U)p&63))return 0;
@@ -205,6 +221,17 @@ extern void matmul_q8_0_range(const void*,const float*,float*,U,U,U);
 extern void gqa_attn_range(U,U,U,U,U);
 static unsigned inference_cores=1;
 static BootConfig runtime_config;
+#include "numeric_backend.h"
+#include "hal/x86_64/numeric_fast.h"
+/* Selected once before serving any inference; never changed while AP jobs exist. */
+static unsigned numeric_mode, numeric_fp16;
+static int numeric_range(const void *w,const float *x,float *o,U k,U first,U last){
+ if(numeric_mode==NUM_COMPAT)return num_compat_range(w,x,o,k,first,last,numeric_fp16);
+ return hal_numeric_fast_range(w,x,o,k,first,last);
+}
+static void numeric_report(void){msg(numeric_mode==NUM_COMPAT?"[backend] COMPAT (FP32 Q8 projection; other operators unchanged)\r\n":"[backend] FAST (NASM)\r\n");}
+static void numeric_activate(unsigned fp16){numeric_fp16=fp16;numeric_mode=runtime_config.numeric_backend;numeric_report();}
+
 static unsigned online_cores=1;
 /* BSP-only profiling; APs read the published active count. */
 static unsigned active_cores=1;
@@ -224,7 +251,7 @@ void tp_matmul_q8_0(const void *w,const float *x,float *out,U m,U k){
  if(inference_cores>1 && m>=2){
   if(!parallel_matmul(w,x,out,m,k,parallel_hz)){msg("[FAIL] Inference AP job; power off VM.\r\n");for(;;)idle();}
   parallel_jobs++;
- }else matmul_q8_0_range(w,x,out,k,0,m);
+ }else if(!numeric_range(w,x,out,k,0,m)){msg("[FAIL] Numeric range\r\n");for(;;)idle();}
 }
 void tp_gqa_attn(U base,U pos,U scale,U heads){
  if(inference_cores>1 && heads>=2){
@@ -243,6 +270,7 @@ static unsigned get32(const void *p,unsigned off){const unsigned char *b=(const 
 #define C(x) get64(g_ctx,CTX_##x)
 static int zero_range(U p,U n){volatile const U *q=(volatile const U*)p;for(U i=0;i<n/8;i++)if(q[i])return 0;return 1;}
 #include "gemma_runtime.h"
+#include "workspace_plan.h"
 #include "gemma_tokenizer.h"
 #include "gemma_tokenizer_boot.inc"
 #include "gemma_chat_boot.inc"
@@ -268,7 +296,7 @@ void gemma_diag(const char *name,const float *x,unsigned n,unsigned quant){
  if(!gemma_dump("G177B_INPUT",x,n))diag_bad=1;
  if(quant){
   unsigned csr=hal_mxcsr();field("G177B_MXCSR: ",csr);
-  float q[2048];for(unsigned i=0;i<n;i++)q[i]=(float)q8_xq[i];
+  float q[2048];if(n>2048){diag_bad=1;return;}for(unsigned i=0;i<n;i++)q[i]=(float)q8_xq[i];
   if(!gemma_dump("G177B_Q",q,n)||!gemma_dump("G177B_SCALE",q8_xs,n/32))diag_bad=1;
  }
 }
@@ -331,7 +359,7 @@ static void profile_ms(const char *,U,U);
 extern U argmax_f32(const float *,U);
 #if GEMMA_SELFTEST
 /* Guard every arena buffer, preserve past KV and check untouched future KV. */
-static const U gsizes[]={GEMMA_KV_BYTES,GEMMA_KV_BYTES,2560,2560,2560,4096,1024,1024,4096,8192,8192,8192,1048576};
+
 static U gptr[13],gfree,gstack;
 static U oldkv[18][2],replay[2];
 static U guardword=0xA55A39C7D24E81B6ULL;
@@ -339,14 +367,15 @@ static int gguard(int init){
  float *slots[]={gemma.k,gemma.v,gemma.x,gemma.residual,gemma.normed,gemma.q,gemma.key,gemma.value,gemma.attn,gemma.gate,gemma.up,gemma.scores,gemma.logits};
  U p=(U)gemma.arena;
  for(unsigned i=0;i<13;i++){
+  p=(p+63)&~63ULL;
   if((U)slots[i]!=p+64||(!init&&gptr[i]!=(U)slots[i]))return 0;
   if(init)gptr[i]=(U)slots[i];
-  volatile U *lo=(volatile U*)p,*hi=(volatile U*)(p+64+gsizes[i]);
+  volatile U *lo=(volatile U*)p,*hi=(volatile U*)(p+64+gemma.sizes[i]);
   for(unsigned j=0;j<8;j++){if(init){lo[j]=guardword;hi[j]=guardword;}else if(lo[j]!=guardword||hi[j]!=guardword){field("Guard slot: ",i);return 0;}}
-  p+=gsizes[i]+128;
+  p+=gemma.sizes[i]+128;
  }
  U rsp=hal_stack_pointer();
- return p==(U)gemma.arena+gemma.arena_bytes&&rsp>=gstack+64&&rsp<gstack+65536&&free_bytes()==gfree&&*(volatile U*)gstack==guardword;
+ return ((p+63)&~63ULL)==(U)gemma.arena+gemma.arena_bytes&&rsp>=gstack+64&&rsp<gstack+65536&&free_bytes()==gfree&&*(volatile U*)gstack==guardword;
 }
 /* Two fixed prompts, independent cache reset and deterministic replay. */
 static const unsigned hello[]={2,105,2364,107,85141,106,107,105,4368,107};
@@ -357,7 +386,7 @@ static int gemma_forward_test(void){
  gfree=free_bytes();if(!gguard(1))return 0;
  for(unsigned test=0;test<2;test++)for(unsigned run=0;run<2;run++){
   const unsigned *prompt=test?sushi:hello;unsigned n=test?sizeof(sushi)/sizeof(*sushi):sizeof(hello)/sizeof(*hello);
-  for(unsigned i=0;i<13;i++)for(U j=0;j<gsizes[i]/8;j++)((volatile U*)gptr[i])[j]=0;
+  for(unsigned i=0;i<13;i++)for(U j=0;j<gemma.sizes[i]/8;j++)((volatile U*)gptr[i])[j]=0;
   unsigned token=prompt[0],count=0,pos=0;field("G178_CASE: ",test);field("G178_RUN: ",run);
   for(;pos<n+32-1;pos++){
    if(pos<n)token=prompt[pos];
@@ -414,11 +443,14 @@ static int model_test(BOOTINFO *bi){
  U b=get64(tok,TOKH_OFF_B2T),o=get64(tok,TOKH_OFF_OFFSETS),v=get64(tok,TOKH_OFF_BYTES),h=get64(tok,TOKH_OFF_HT);
  if(b<32||b>o||o>v||v>h||h>tn||o-b<1024||v-o<151937ULL*4||((U)H(HT_MASK)+1)*16>tn-h)return 0;
  msg("[PASS] ASMBIN model layout\r\n");
+ U planned=ws_qwen(runtime_config.context);
+ field("[mem] Qwen workspace required: ",planned);
+ if(!planned||!ws_fits(vm_live_free(),planned,0)){msg("[FAIL] Qwen workspace memory budget\r\n");return 0;}
  U before=free_bytes();long long rc=model_init(m,n,runtime_config.context);field("model_init result: ",(U)rc);if(rc)return 0;
  U a=C(ARENA_BASE),z=C(ARENA_SIZE),k=C(BUF_K_CACHE),vv=C(BUF_V_CACHE),kv=28ULL*runtime_config.context*1024*4;
  field("Arena base: ",a);field("Arena bytes: ",z);field("K cache: ",k);field("V cache: ",vv);field("KV cache bytes: ",2*kv);
  if(C(MMAP_BASE)!=(U)m||C(MMAP_SIZE)!=n||C(MAX_SEQ)!=runtime_config.context||C(DIM)!=2048||C(N_LAYERS)!=28||C(KV_DIM)!=1024||C(EMB_PTR)!=(U)m+e||C(LAYERS_PTR)!=(U)m+l||C(FINAL_NORM_PTR)!=(U)m+f)return 0;
- if(!inference_owned(a,z)||(a&63)||z!=471272192ULL-(2048ULL-runtime_config.context)*(28ULL*1024*8+16*4)||k<a||vv<k||vv-k!=kv||vv>a+z||kv>a+z-vv||before-free_bytes()<z)return 0;
+ if(!inference_owned(a,z)||(a&63)||z!=planned||k<a||vv<k||vv-k!=kv||vv>a+z||kv>a+z-vv||before-free_bytes()<z)return 0;
  for(unsigned off=CTX_BUF_X;off<=CTX_BUF_PROBS;off+=8){U p=get64(g_ctx,off);if(p<a||p>=a+z||(p&63))return 0;}
  if(!zero_range(k,kv)||!zero_range(vv,kv))return 0;
  msg("[PASS] Original NASM model_init and zeroed KV cache\r\n");
@@ -486,26 +518,31 @@ static void serial_capture(void){for(unsigned i=0;i<256;i++){unsigned l=hal_seri
 static char line[4096];
 static int readline(void){static int skip_lf;U n=0;int overflow=0;for(;;){unsigned c;serial_capture();if(!serial_queue_pop(&serial_rx,&c)){network_service();idle();continue;}if(c==SERIAL_QUEUE_ERROR){msg("\r\n[chat] UART input lost; line discarded\r\n");skip_lf=1;line[0]=0;return 0;}if(skip_lf){skip_lf=0;if(c==10)continue;}if(c==13||c==10){skip_lf=c==13;line[n]=0;msg("\r\n");return !overflow;}if(c==8||c==127){if(n){do{n--;}while(n&&((unsigned char)line[n]&0xc0)==0x80);}continue;}if(c<32)continue;if(n+1>=sizeof(line)){overflow=1;continue;}line[n++]=(char)c;}}
 static int utf8_ok(const unsigned char *s){while(*s){unsigned c=*s++;if(c<128)continue;unsigned n,min=128,max=191;if(c>=194&&c<=223)n=1;else if(c>=224&&c<=239){n=2;if(c==224)min=160;if(c==237)max=159;}else if(c>=240&&c<=244){n=3;if(c==240)min=144;if(c==244)max=143;}else return 0;if(*s<min||*s>max)return 0;s++;while(--n){if(*s<128||*s>191)return 0;s++;}}return 1;}
+#include "cpu_diagnostics.inc"
 #include "gemma_interactive.inc"
 #include "inference_web.inc"
 static void chat_loop(void){
  U pos=0,seq=runtime_config.context,vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
  unsigned *generated=(unsigned*)C(BUF_GEN);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v1.7.0-step259-rc3 | UEFI | selectable cores\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /net, /trace, /notrace, /profile, /noprofile, /cores, /halt, /help)\r\n");
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v1.8.0-step260-lab | UEFI | selectable cores\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /cpu, /backend, /bench, /net, /trace, /notrace, /profile, /noprofile, /cores, /halt, /help)\r\n");
  for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input rejected\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/");dec(seq);msg(")\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
  if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
- if(eq(line,"/cores")||eq(line,"/cores 1")||eq(line,"/cores 2")||eq(line,"/cores 3")||eq(line,"/cores 4")){
-  if(!eq(line,"/cores")){unsigned requested=line[7]-'0';if(requested>online_cores){msg("[cores] CPU unavailable\r\n");continue;}inference_cores=requested;}
+ {unsigned requested;int cmd=cpu_command(line,inference_cores,online_cores,&requested);
+ if(cmd){if(cmd<0){msg("[cores] CPU unavailable or invalid count\r\n");continue;}inference_cores=requested;
   msg("[cores] inference cores=");dec(inference_cores);msg(" online=");dec(online_cores);msg("\r\n");ap_counts();continue;
  }
+ }
  if(eq(line,"/profile")||eq(line,"/noprofile")){profiling=eq(line,"/profile");msg(profiling?"[profile] enabled\r\n":"[profile] disabled\r\n");continue;}
+ if(eq(line,"/cpu")){cpu_report();continue;}
+ if(eq(line,"/backend")){numeric_report();continue;}
+ if(eq(line,"/bench")){cpu_bench(!!get32(g_ctx,CTX_FP16_SCALES));continue;}
  if(eq(line,"/net")){network_report();continue;}
- if(eq(line,"/mem")){field("Model bytes: ",C(MMAP_SIZE));field("Arena bytes: ",C(ARENA_SIZE));field("Allocator free bytes: ",free_bytes());vm_report();msg("ctx=");dec(pos);put('/');dec(seq);msg("\r\n");continue;}
+ if(eq(line,"/mem")){field("Model bytes: ",C(MMAP_SIZE));field("Arena bytes: ",C(ARENA_SIZE));field("KV cache bytes: ",56ULL*runtime_config.context*1024*4);field("Attention scratch bytes: ",16ULL*runtime_config.context*4);field("Allocator free bytes: ",free_bytes());vm_report();msg("ctx=");dec(pos);put('/');dec(seq);msg("\r\n");continue;}
  if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
- if(eq(line,"/help")){msg("/clear /think /nothink /mem /net /trace /notrace /profile /noprofile /cores /halt /help\r\n");continue;}
+ if(eq(line,"/help")){msg("/clear /think /nothink /mem /cpu /backend /bench /net /trace /notrace /profile /noprofile /cores /halt /help\r\n");continue;}
  if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
  U n=tok_build_chat_prompt(line,prompt,8192,0,think);if(!n||n+3>seq){msg("[chat] prompt too long\r\n");continue;}int valid=1;for(U i=0;i<n;i++)if(prompt[i]>=vocab)valid=0;if(!valid){msg("[chat] invalid token\r\n");continue;}
  if(pos&&pos+n+64>=seq){pos=0;msg("[chat] context full, resetting KV-cache\r\n");}
@@ -597,12 +634,12 @@ static int vm_smp_test(BOOTINFO *bi){
 }
 
 void gemma_matmul_dispatch(const void *w,const float *x,float *out,U k,U m){
- if(inference_cores==1)matmul_q8_0_range(w,x,out,k,0,m);
+ if(inference_cores==1){if(!numeric_range(w,x,out,k,0,m)){msg("[FAIL] Numeric range\r\n");for(;;)idle();}}
  else {if(!parallel_matmul(w,x,out,m,k,parallel_hz)){msg("[FAIL] Gemma matmul dispatch\r\n");for(;;)idle();}parallel_jobs++;}
 }
 int gemma_attention_dispatch(GemmaRuntime *r,unsigned l,unsigned pos){
- if(inference_cores==1)return gemma_attention_range(r,l,pos,0,4);
- if(!dispatch_ranges(5,(U)r,l,pos,0,4,parallel_hz))return 0;attention_jobs++;return 1;
+ if(inference_cores==1)return gemma_attention_range(r,l,pos,0,r->q_heads);
+ if(!dispatch_ranges(5,(U)r,l,pos,0,r->q_heads,parallel_hz))return 0;attention_jobs++;return 1;
 }
 #include "gemma_smp_test.inc"
 #include "network_runtime.inc"
@@ -610,20 +647,25 @@ int gemma_attention_dispatch(GemmaRuntime *r,unsigned l,unsigned pos){
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;hal_execution_state(&cr3,&rsp);
  msg("[6] Independent kernel entered\r\n");field("Kernel CR3: ",cr3);field("Kernel RSP: ",rsp);
- if(cr3!=bi->kernel_cr3||rsp<bi->stack_base||rsp>=bi->stack_base+65536||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=6||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
+ if(cr3!=bi->kernel_cr3||rsp<bi->stack_base||rsp>=bi->stack_base+65536||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=8||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
+ unsigned ia,ib,ic,ie;cpuid(0x80000000U,0,&ia,&ib,&ic,&ie);if(ia<0x80000008U){msg("[FAIL] Physical address width unavailable\r\n");goto halt;}
+ cpuid(0x80000008U,0,&ia,&ib,&ic,&ie);U physical_cap=id_cpu_cap(ia&255);
+ if(!physical_cap||bi->identity_limit>physical_cap||!id_limit_valid(bi->identity_limit)||bi->identity_table_pages!=id_pages(bi->identity_limit)||(bi->kernel_cr3&4095)||!id_span(ID_MIN,bi->kernel_cr3,bi->identity_table_pages*4096)||!id_span(ID_MIN,bi->stack_base,65536)||!x86_identity_set_limit(bi->identity_limit)){msg("[FAIL] Identity handoff\r\n");goto halt;}
+ identity_limit=bi->identity_limit;field("[mem] Identity limit: ",LIMIT);field("[mem] Identity table pages: ",bi->identity_table_pages);
  runtime_config=bi->config;
- if(runtime_config.context<512||runtime_config.context>2048||runtime_config.context%16||runtime_config.cores<1||runtime_config.cores>4||runtime_config.max_tokens<1||runtime_config.max_tokens>1024)goto halt;
+ if(runtime_config.context<512||runtime_config.context>2048||runtime_config.context%16||runtime_config.cores<1||runtime_config.cores>CPU_LIMIT||runtime_config.max_tokens<1||runtime_config.max_tokens>1024||runtime_config.numeric_backend>NUM_COMPAT)goto halt;
  if(GEMMA_SELFTEST&&runtime_config.context!=2048){msg("[FAIL] Numerical selftest requires ContextSize=2048\r\n");goto halt;}
  field("Configured ContextSize: ",runtime_config.context);field("Configured Cores: ",runtime_config.cores);field("Configured MaxTokens: ",runtime_config.max_tokens);
  msg("[PASS] Independent CR3 and stack\r\n");
  msg(BOOT_SELFTEST?"[mode] BOOT_SELFTEST=1\r\n":"[mode] BOOT_SELFTEST=0\r\n");
  if(!exception_init()){msg("[FAIL] Exception self-test\r\n");goto halt;}
- if(bi->descriptor_bytes<sizeof(DESC)||bi->map_bytes>262144||bi->map_bytes%bi->descriptor_bytes||bi->map_address>=0x400000000ULL||bi->map_bytes>0x400000000ULL-bi->map_address){msg("[FAIL] BootInfo map\r\n");goto halt;}
- U high=0;for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){DESC *d=(DESC*)(bi->map_address+i);if(d->type==7){U end=d->phys+d->pages*4096;if(end>0x100000000ULL)high+=end-(d->phys>0x100000000ULL?d->phys:0x100000000ULL);}}
+ if(bi->descriptor_bytes<sizeof(DESC)||bi->map_bytes>262144||bi->map_bytes%bi->descriptor_bytes||!id_span(LIMIT,bi->map_address,bi->map_bytes)){msg("[FAIL] BootInfo map\r\n");goto halt;}
+ U checked_limit=0;if(!id_plan((void*)bi->map_address,bi->map_bytes,bi->descriptor_bytes,physical_cap,&checked_limit)||checked_limit>LIMIT){msg("[FAIL] Malformed memory map\r\n");goto halt;}
+ U high=0;for(U i=0;i<bi->map_bytes;i+=bi->descriptor_bytes){DESC *d=(DESC*)(bi->map_address+i);if(d->type==7){U end=d->phys+d->pages*4096;if(end>LIMIT)end=LIMIT;if(d->phys<end&&end>0x100000000ULL)high+=end-(d->phys>0x100000000ULL?d->phys:0x100000000ULL);}}
  field("Conventional RAM above 4 GiB (bytes): ",high);msg("[PASS] Kernel BootInfo map\r\n");
  if(!allocator_init(bi)||(BOOT_SELFTEST&&!allocator_test())){msg("[FAIL] Allocator self-test\r\n");goto halt;}
  msg("[PASS] Multi-region allocator\r\n");
- if(!cpu_init()||(BOOT_SELFTEST&&!runtime_test())){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
+ if(!cpu_init(1)||(BOOT_SELFTEST&&!runtime_test())){msg("[FAIL] CPU/runtime self-test\r\n");goto halt;}
  if(BOOT_SELFTEST&&!vm_boot_test(bi)){msg("[FAIL] VM boot test\r\n");goto halt;}
  if(!smp_probe(bi)){msg("[FAIL] SMP probe; power off VM.\r\n");goto halt;}
  if(BOOT_SELFTEST&&!vm_smp_test(bi)){msg("[FAIL] VM SMP test\r\n");goto halt;}
@@ -632,14 +674,21 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(!vm_live_init(bi)||(BOOT_SELFTEST&&!vm_live_test())){msg("[FAIL] VM live init\r\n");goto halt;}
  if(bi->model_bytes<128||bi->model_address>=LIMIT||bi->model_bytes>LIMIT-bi->model_address){msg("[FAIL] Model bounds\r\n");goto halt;}
  const void *model=(const void*)bi->model_address;
- if(get32(model,4)==3){
+ if(get32(model,4)==3||get32(model,4)==4){
   msg("Architecture: Gemma3\r\n");
-  if(!gemma_layout(model,bi->model_bytes)){msg("[FAIL] Gemma layout\r\n");goto halt;}
+  if(get32(model,4)==3&&!gemma_layout(model,bi->model_bytes)){msg("[FAIL] Gemma layout\r\n");goto halt;}
   U gh=checksum(model,bi->model_bytes);field("Kernel model FNV1a64: ",gh);
   if(gh!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
   msg("[PASS] Kernel model checksum\r\n");
+  struct workspace_plan wp;
+  if(!ws_gemma(get32(model,8),get32(model,12),get32(model,16),get32(model,20),get32(model,24),get32(model,32),runtime_config.context,&wp)){msg("[FAIL] Gemma workspace profile\r\n");goto halt;}
+  field("[mem] Gemma workspace required: ",wp.total);
+  field("[mem] Gemma attention scratch bytes: ",wp.score_bytes);
+  field("[mem] Workspace physical free: ",vm_live_free());
+  if(!ws_fits(vm_live_free(),wp.total,0)){msg("[FAIL] Gemma workspace memory budget\r\n");goto halt;}
   U before=free_bytes();
   if(!gemma_init_context(&gemma,model,bi->model_bytes,inference_allocate,runtime_config.context)){msg("[FAIL] Gemma runtime init\r\n");goto halt;}
+  if(get32(model,4)==4)msg("[PASS] Gemma ASMBIN v4 layout and runtime validation\r\n");
   field("Gemma layers: ",gemma.layers);field("Gemma hidden size: ",gemma.dim);field("Gemma intermediate size: ",gemma.hidden);
   field("Gemma arena base: ",(U)gemma.arena);field("Gemma arena bytes: ",gemma.arena_bytes);
   field("Gemma K cache: ",(U)gemma.k);field("Gemma V cache: ",(U)gemma.v);
@@ -649,10 +698,12 @@ void EFIAPI kernel_main(BOOTINFO *bi){
   msg("[PASS] Gemma runtime pointers and zeroed arena\r\n");
   field("Allocator free after Gemma init: ",free_bytes());
   if((BOOT_SELFTEST&&!ap_idle_test())||!ap_set_awake(1)){msg("[FAIL] AP idle test\r\n");goto halt;}
-  if(!gt_boot(model)){msg("[FAIL] Gemma tokenizer boot\r\n");goto halt;}
+  U tokneed=gt_json_arena_bytes(get64(model,get64(model,64)));
+  field("[mem] Tokenizer workspace required: ",tokneed?tokneed+128:0);
+  if(!tokneed||tokneed>~0ULL-128||!ws_fits(vm_live_free(),tokneed+128,0)||!gt_boot(model,gemma.vocab)){msg("[FAIL] Gemma tokenizer boot\r\n");goto halt;}
   field("Allocator free after tokenizer: ",free_bytes());
   if(BOOT_SELFTEST&&!gt_chat_boot()){msg("[FAIL] Gemma chat template\r\n");goto halt;}
-  msg("asm-llm OS Extended v1.7.0-step259-rc3 | UEFI | Gemma3\r\n");
+  msg("asm-llm OS Extended v1.8.0-step260-lab | UEFI | Gemma3\r\n");
 #if GEMMA_SELFTEST
   msg("[mode] GEMMA_SELFTEST=1\r\n");
   if(gemma.dim!=640){msg("[INFO] Legacy numerical selftest requires 270M; use SMP test for 1B\r\n");goto halt;}
@@ -670,7 +721,8 @@ void EFIAPI kernel_main(BOOTINFO *bi){
   if(GEMMA_SMP_TEST){if(!gemma_smp_test()){msg("[FAIL] Gemma SMP test\r\n");goto halt;}}
   inference_cores=runtime_config.cores<=online_cores?runtime_config.cores:online_cores;
  field("Effective inference cores: ",inference_cores);
-  network_start(bi,gemma.dim==640?"gemma3-270m":"gemma3-1b",1);
+  numeric_activate(1);
+  network_start(bi,gemma.dim==640?"gemma3-270m":gemma.dim==1152?"gemma3-1b":"gemma3-4b",1);
   gemma_chat_loop(bi->model_bytes);
 #endif
   goto halt;
@@ -696,6 +748,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if((BOOT_SELFTEST&&!ap_idle_test())||!ap_set_awake(1)){msg("[FAIL] AP idle test\r\n");goto halt;}
  inference_cores=runtime_config.cores<=online_cores?runtime_config.cores:online_cores;
  field("Effective inference cores: ",inference_cores);
+ numeric_activate(!!get32(g_ctx,CTX_FP16_SCALES));
  network_start(bi,"qwen3-1.7b",0);
  chat_loop();
  halt: network_stop(); for(;;)hal_halt();

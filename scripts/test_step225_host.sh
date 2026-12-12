@@ -6,7 +6,7 @@ for unit in boot_config config_sources; do
  cc -O2 -Wall -Wextra -Werror "scripts/test_$unit.c" -o "$t/$unit"
  "$t/$unit"
 done
-cc -O2 -ffunction-sections -fdata-sections scripts/test_context_layout.c 04-uefi-loader/gemma_runtime.c -Wl,--gc-sections -o "$t/context"
+cc -O2 -ffunction-sections -fdata-sections scripts/test_context_layout.c 04-uefi-loader/gemma_runtime.c -Wl,--gc-sections -o "$t/context" -lm
 "$t/context"
 bash scripts/test_step218_host.sh
 clang --target=x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector -fshort-wchar -mno-red-zone -mno-avx -O2 -c 04-uefi-loader/probe.c -o "$t/probe.obj"

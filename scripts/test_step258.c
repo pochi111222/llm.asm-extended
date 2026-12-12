@@ -36,7 +36,20 @@ static void handoff(void){
  d[1].type=7;assert(!fw_nic_map_range(&h,d,sizeof d,sizeof d[0]));d[1].type=4;assert(!fw_nic_map_range(&h,d,sizeof d,sizeof d[0]));d[1].type=0;assert(fw_nic_map_range(&h,d,sizeof d,sizeof d[0]));
  d[1].type=7;d[1].phys=0xfd400000;d[1].pages=1;assert(!fw_nic_map_range(&h,d,sizeof d,sizeof d[0])); /* rounded page, outside actual BAR */
  assert(!fw_nic_map_range(&h,d,sizeof d-1,sizeof d[0]));d[1].pages=~0ULL;assert(!fw_nic_map_range(&h,d,sizeof d,sizeof d[0]));
- assert(!fw_nic_window(0xbffe0000,0x20000)&&!fw_nic_window(0xfffe0000,0x40000)&&!fw_nic_window(0xfd5d0000,0x20000));
+ assert(!fw_nic_window(0x7ffe0000,0x20000)&&!fw_nic_window(0xfffe0000,0x40000)&&!fw_nic_window(0xfd5d0000,0x20000));
+ /* Q35 BAR: same claim/reset rules, reject RAM even outside actual BAR. */
+ struct mock q=fresh();q.bar=q.bar_original=0x81080000;
+ struct fw_nic_handoff qh={0};assert(prepare(&q,&qh));
+ assert(qh.stage==FW_NIC_MAP&&qh.base==0x81080000&&qh.size==0x20000&&!q.master_enabled);
+ struct desc qd[]={{7,0,0x80000000,0,512,0},{11,0,0x81000000,0,512,0}};
+ assert(fw_nic_map_range(&qh,qd,sizeof qd,sizeof qd[0]));
+ qh.stage=FW_NIC_READY;struct pci_control qp=control(&q);assert(fw_nic_verify(&qp,&qh));
+ qd[1].type=7;qd[1].pages=1;assert(!fw_nic_map_range(&qh,qd,sizeof qd,sizeof qd[0]));
+ qd[1].type=4;assert(!fw_nic_map_range(&qh,qd,sizeof qd,sizeof qd[0]));
+ qd[1].type=0;assert(fw_nic_map_range(&qh,qd,sizeof qd,sizeof qd[0]));
+ assert(fw_nic_disconnect_allows_claim(0)&&fw_nic_disconnect_allows_claim(0x800000000000000eULL));
+ assert(!fw_nic_disconnect_allows_claim(0x800000000000000fULL)&&!fw_nic_disconnect_allows_claim(0x8000000000000007ULL)&&!fw_nic_disconnect_allows_claim(1));
+ puts("PASS: Q35 BAR candidate, rounded RAM rejection, disconnect claim policy");
  puts("PASS: active PCI command 0x107, reset with master disabled, BAR sizing, rounded-map RAM exclusion, post-exit identity/command recheck");
  for(unsigned fail=0;fail<7;fail++){
   m=fresh();h=(struct fw_nic_handoff){0};

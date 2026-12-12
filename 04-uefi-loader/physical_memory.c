@@ -50,3 +50,27 @@ int pm_release(struct pm_state *s,pm_addr a,pm_addr pages){
     return 0;
 }
 pm_addr pm_free_bytes(const struct pm_state *s){pm_addr n=0;for(unsigned i=0;i<s->nf;i++)n+=s->free[i].end-s->free[i].base;return n;}
+
+int pm_alloc_up_to(struct pm_state *s,pm_addr max_pages,pm_addr align,pm_addr *out,pm_addr *actual_pages){
+    if(!s||!out||!actual_pages||out==actual_pages||!max_pages||max_pages>MAX/PM_PAGE||align<PM_PAGE||(align&(align-1)))return 0;
+    if(pm_alloc(s,max_pages,align,out)){*actual_pages=max_pages;return 1;}
+    pm_addr best=0;
+    for(unsigned i=0;i<s->nf;i++){
+        struct pm_range r=s->free[i];if(r.base>MAX-(align-1))continue;
+        pm_addr a=(r.base+align-1)&~(align-1);
+        if(a>=r.end)continue;
+        pm_addr n=(r.end-a)/PM_PAGE;
+        if(n>best)best=n;
+    }
+    if(!best||best>=max_pages||!pm_alloc(s,best,align,out))return 0;
+    *actual_pages=best;return 1;
+}
+void pm_get_stats(const struct pm_state *s,struct pm_stats *out){
+    *out=(struct pm_stats){0};out->free_extents=s->nf;out->used_extents=s->nu;
+    for(unsigned i=0;i<s->nf;i++){
+        pm_addr a=s->free[i].base,b=s->free[i].end,span=b-a;
+        if(a<0x100000000ULL)out->low_bytes+=(b<0x100000000ULL?b:0x100000000ULL)-a;
+        if(b>0x100000000ULL)out->high_bytes+=b-(a>0x100000000ULL?a:0x100000000ULL);
+        if(span>out->largest_bytes)out->largest_bytes=span;
+    }
+}

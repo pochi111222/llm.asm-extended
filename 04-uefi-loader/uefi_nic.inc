@@ -42,7 +42,10 @@ static void uefi_nic_handoff(BS *bs,P image,struct fw_nic_handoff *h){
  }
  h->status=bs->freepool(handles);if(h->status||matches!=1)goto done;
  h->stage=FW_NIC_CLAIM;
- h->status=bs->disconnect(match,0,0);field("[fw-net] disconnect status: ",h->status);if(h->status)goto done;
+ h->status=bs->disconnect(match,0,0);field("[fw-net] disconnect status: ",h->status);
+ /* OVMF may report NOT_FOUND when no driver is disconnected. This is
+  * NOT ownership: only a successful exclusive open below admits writes. */
+ if(!fw_nic_disconnect_allows_claim(h->status))goto done;
  EFI_PCI_IO *io=0;
  h->status=bs->open_protocol(match,&pci_io_guid,(P*)&io,image,0,0x20);
  field("[fw-net] exclusive status: ",h->status);

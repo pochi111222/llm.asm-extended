@@ -8,14 +8,16 @@ typedef struct { U sig; unsigned rev,size,crc,res; } HDR;
 typedef struct OUT OUT;
 struct OUT { P reset; S (EFIAPI *print)(OUT*,C*); };
 typedef struct { HDR h; P vendor; unsigned revision; P cinhandle,cin,cout_handle; OUT *out; P errhandle,err,runtime; struct BS *bs; U config_count; P config; } ST;
-typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P monotonic; S (EFIAPI *stall)(U); P watchdog,connect; S (EFIAPI *disconnect)(P,P,P); S (EFIAPI *open_protocol)(P,P,P*,P,P,unsigned); P close_protocol,open_info,protocols; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
+typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P monotonic; S (EFIAPI *stall)(U); S (EFIAPI *watchdog)(U,U,U,C*); P connect; S (EFIAPI *disconnect)(P,P,P); S (EFIAPI *open_protocol)(P,P,P*,P,P,unsigned); P close_protocol,open_info,protocols; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 static unsigned char buf[262144] __attribute__((aligned(8)));
 static OUT *out;
 static void say(C *s){out->print(out,s);}
 static void hex(U x){ C s[19]; s[0]='0';s[1]='x'; for(int i=0;i<16;i++){unsigned n=(x>>((15-i)*4))&15;s[i+2]=n<10?'0'+n:'A'+n-10;}s[18]=0;say(s);}
 #include "bootinfo.h"
+#include "model_memory.h"
 static BOOTINFO info;
+static U physical_cap;
 _Static_assert(__builtin_offsetof(ST,config)==112,"UEFI configuration table offset");
 _Static_assert(__builtin_offsetof(BS,exit_boot)==232,"UEFI ABI offset");
 #include "hal/hal_platform.h"
@@ -34,6 +36,7 @@ typedef struct FS FS;
 struct FS { U rev; S (EFIAPI *root)(FS*,FILE**); };
 _Static_assert(__builtin_offsetof(BS,handle)==152,"handle ABI");
 _Static_assert(__builtin_offsetof(BS,locate)==312,"locate ABI");
+_Static_assert(__builtin_offsetof(BS,watchdog)==256,"watchdog ABI");
 _Static_assert(__builtin_offsetof(BS,disconnect)==272,"disconnect ABI");
 _Static_assert(__builtin_offsetof(BS,open_protocol)==280,"open protocol ABI");
 #include "hal/x86_64/pci.h"
@@ -57,6 +60,7 @@ static int open_part(FILE **f,U remaining){
  part_left=n;field("Split part index: ",part_index++);field("Split part bytes: ",n);return 1;
 }
 /* Discovery reads only the manifest and first 128 bytes, never model weights. */
+#include "gemma_profile.h"
 #define MODEL_CAP 16
 static struct { P handle; U bytes; unsigned split,dim,layers,version; } candidates[MODEL_CAP];
 static unsigned candidate_count;
@@ -64,7 +68,7 @@ static U header[16];
 static int header_ok(U bytes){
  unsigned *h=(unsigned*)header;
  return bytes>=128 && bytes<=0x300000000ULL && h[0]==0x4c4d5341 &&
- (h[1]==1||h[1]==2||(h[1]==3&&h[28]==2)) && header[13]==bytes &&
+ (h[1]==1||h[1]==2||(h[1]==3&&h[28]==2)||(gemma_v4_prefix(h)&&header[8]==192)) && header[13]==bytes &&
  header[8]>=128 && header[8]<header[9] && header[9]<header[10] &&
  header[10]<header[12] && header[12]<bytes;
 }
@@ -72,7 +76,7 @@ static int inspect_volume(FILE *root,U *bytes,unsigned *split){
  FILE *f=0; U n=0,got=8; *split=0; *bytes=0;
  if(!root->open(root,&f,L"\\MODEL.SPL",1,0)){
   int ok=file_size(f,&n)&&n==8&&!f->read(f,&got,bytes)&&got==8;
-  f->close(f); f=0; if(!ok||*bytes<128||*bytes>0x300000000ULL)return 0;
+  f->close(f); f=0; if(!ok||*bytes<128||*bytes>MODEL_MAX_BYTES)return 0;
   *split=1;
   for(U i=0,left=*bytes;left;i++){
    C name[]=L"\\M000.BIN"; name[2]='0'+i/100;name[3]='0'+i/10%10;name[4]='0'+i%10;
@@ -134,14 +138,14 @@ static int read_config(BS *bs){
 static unsigned select_model(void){
  for(unsigned i=0;i<candidate_count;i++){
   decimal(i+1);msg(". ");
-  if(candidates[i].version==3){msg("Gemma3");if(candidates[i].dim==640&&candidates[i].layers==18)msg(" 270M");else if(candidates[i].dim==1152&&candidates[i].layers==26)msg(" 1B");}
+  if(candidates[i].version==3||candidates[i].version==4){msg("Gemma3");if(candidates[i].version==4)msg(" 4B text");else if(candidates[i].dim==640&&candidates[i].layers==18)msg(" 270M");else if(candidates[i].dim==1152&&candidates[i].layers==26)msg(" 1B");}
   else {msg("Qwen-format");if(candidates[i].dim==2048&&candidates[i].layers==28)msg(" 1.7B shape");}
   msg(" bytes=");hx(candidates[i].bytes);msg(candidates[i].split?" split\r\n":" single\r\n");
  }
  if(info.config.auto_select){
   unsigned match=0,chosen=0;
   for(unsigned i=0;i<candidate_count;i++){
-   unsigned id=candidates[i].version==3?(candidates[i].dim==640?2:candidates[i].dim==1152?3:0):(candidates[i].dim==2048?1:0);
+   unsigned id=model_profile(candidates[i].version,candidates[i].dim,candidates[i].layers);
    if(info.config.model&&id==info.config.model){match++;chosen=i;}
   }if(match==1)return chosen;
   if(info.config.model)msg("[config] DefaultModel unavailable or ambiguous; manual selection\r\n");
@@ -173,18 +177,24 @@ static int load_model(BS *bs){
  if(!inspect_volume(model_root,&bytes,&split)||bytes!=candidates[j].bytes||split!=candidates[j].split){model_root->close(model_root);return 0;}
  split_mode=split;part_index=part_left=0;
  if(!split_mode&&model_root->open(model_root,&f,L"\\MODEL.ASMBIN",1,0)){model_root->close(model_root);return 0;}
- field("Model file bytes: ",bytes);if(bytes<128||bytes>0x300000000ULL){if(f)f->close(f);model_root->close(model_root);return 0;}
+ field("Model file bytes: ",bytes);if(bytes<128||bytes>MODEL_MAX_BYTES){if(f)f->close(f);model_root->close(model_root);return 0;}
  if(split_mode){msg("[model] Split FAT32 input\r\n");if(!open_part(&f,bytes)){model_root->close(model_root);return 0;}}
- U pages=(bytes+4095)/4096, need=pages*4096, size=sizeof(buf),key=0,stride=0;unsigned ver=0;
- rc=bs->map(&size,buf,&key,&stride,&ver);if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){f->close(f);return 0;}
- U addr=0;for(U i=0;i<size;i+=stride){DESC *d=(DESC*)(buf+i);if(d->type!=7)continue;U start=d->phys,end=start+d->pages*4096;if(start<0x100000000ULL)start=0x100000000ULL;if(end>0x400000000ULL)end=0x400000000ULL;if(end>start&&end-start>=need){addr=start;break;}}
- if(!addr){msg("No contiguous high RAM for model\r\n");f->close(f);return 0;}
- rc=bs->allocpages(2,2,pages,&addr);if(rc){field("AllocatePages status: ",rc);f->close(f);return 0;}
+ U size=sizeof(buf),key=0,stride=0;unsigned ver=0;
+ struct model_memory_plan plan;
+ rc=bs->map(&size,buf,&key,&stride,&ver);
+ if(rc||!model_memory_plan_bounded(buf,size,stride,bytes,physical_cap,&plan)){msg("[FAIL] Model memory map\r\n");goto close_model;}
+ field("[mem] Model required bytes: ",plan.pages*4096);
+ field("[mem] High conventional total: ",plan.total);
+ field("[mem] High largest extent: ",plan.largest);
+ U pages=plan.pages,addr=plan.address;
+ if(!addr){msg("No contiguous high RAM for model\r\n");goto close_model;}
+ rc=bs->allocpages(2,2,pages,&addr);if(rc){field("AllocatePages status: ",rc);goto close_model;}
+ if(addr!=plan.address){msg("[FAIL] AllocateAddress mismatch\r\n");bs->freepages(addr,pages);goto close_model;}
  /* 低位RAMの中間バッファを使用し、ファームウェアへの高位ポインタ渡しを避ける。 */
  field("Model address: ",addr);
  U bounce=0xffffffffULL; const U chunk_max=0x100000ULL;
  rc=bs->allocpages(1,2,chunk_max/4096,&bounce);
- if(rc){field("Bounce AllocatePages status: ",rc);f->close(f);bs->freepages(addr,pages);return 0;}
+ if(rc){field("Bounce AllocatePages status: ",rc);bs->freepages(addr,pages);goto close_model;}
  field("Bounce address: ",bounce);field("Read chunk bytes: ",chunk_max);
  U done=0, next=0x10000000ULL;
  while(done<bytes){
@@ -195,7 +205,7 @@ static int load_model(BS *bs){
    msg("[FAIL] File Read\r\n");field("EFI status: ",rc);field("File offset: ",done);
    field("Requested bytes: ",chunk);field("Actual bytes: ",got);
    field("Read buffer address: ",bounce);field("Destination address: ",addr+done);
-   f->close(f);bs->freepages(bounce,chunk_max/4096);bs->freepages(addr,pages);return 0;
+   bs->freepages(bounce,chunk_max/4096);bs->freepages(addr,pages);goto close_model;
   }
   /* volatile により外部 memcpy ランタイムへの依存を避ける。 */
   volatile unsigned char *dst=(volatile unsigned char*)(addr+done);
@@ -204,25 +214,27 @@ static int load_model(BS *bs){
   done+=got;if(split_mode)part_left-=got;
   if(done>=next||done==bytes){field("Loaded bytes: ",done);while(next<=done)next+=0x10000000ULL;}
  }
- rc=bs->freepages(bounce,chunk_max/4096);if(rc){field("Bounce FreePages status: ",rc);f->close(f);bs->freepages(addr,pages);return 0;}
+ rc=bs->freepages(bounce,chunk_max/4096);if(rc){field("Bounce FreePages status: ",rc);bs->freepages(addr,pages);goto close_model;}
  f->close(f);model_root->close(model_root);if(split_mode)msg("[PASS] Split model reassembled\r\n");unsigned *h=(unsigned*)addr;U *q=(U*)addr;
- if(h[0]!=0x4c4d5341||(h[1]!=1&&h[1]!=2&&h[1]!=3)||(h[1]==3&&h[28]!=2)||q[13]!=bytes||q[8]<128||q[8]>=q[9]||q[9]>=q[10]||q[10]>=q[12]||q[12]>=bytes){msg("Invalid ASMBIN header\r\n");return 0;}
+ if(h[0]!=0x4c4d5341||(h[1]!=1&&h[1]!=2&&h[1]!=3&&h[1]!=4)||(h[1]==3&&h[28]!=2)||(h[1]==4&&(!gemma_v4_prefix(h)||q[8]!=192))||q[13]!=bytes||q[8]<128||q[8]>=q[9]||q[9]>=q[10]||q[10]>=q[12]||q[12]>=bytes){msg("Invalid ASMBIN header\r\n");bs->freepages(addr,pages);return 0;}
  info.model_address=addr;info.model_bytes=bytes;info.model_checksum=checksum((const unsigned char*)addr,bytes);field("Model FNV1a64: ",info.model_checksum);msg("[PASS] Model loaded and header checked\r\n");return 1;
+close_model:
+ if(f)f->close(f);
+ model_root->close(model_root);return 0;
 }
 /* 独立ページテーブルとスタック。UEFI LoaderDataとして予約する。 */
 extern void EFIAPI kernel_enter(U cr3,U stack,BOOTINFO *bi,U entry) __attribute__((noreturn));
 static U tables, stack_base;
 static int prepare_kernel(BS *bs){
+ U size=sizeof(buf),key=0,stride=0;unsigned ver=0;
+ if(bs->map(&size,buf,&key,&stride,&ver)||!id_plan(buf,size,stride,physical_cap,&info.identity_limit))return 0;
+ if(!id_span(info.identity_limit,info.model_address,info.model_bytes)||!id_span(info.identity_limit,(U)buf,sizeof(buf))||!id_span(info.identity_limit,(U)&info,sizeof(info))||!id_span(info.identity_limit,(U)kernel_enter,1))return 0;
+ info.identity_table_pages=id_pages(info.identity_limit);
  tables=0xffffffffULL; stack_base=0xffffffffULL;
- if(bs->allocpages(1,2,18,&tables))return 0;
- if(bs->allocpages(1,2,16,&stack_base))return 0;
- volatile U *t=(volatile U*)tables;
- for(U i=0;i<18*512;i++)t[i]=0;
- t[0]=(tables+4096)|3;
- for(U i=0;i<16;i++){
-  t[512+i]=(tables+(2+i)*4096)|3;
-  for(U j=0;j<512;j++)t[(2+i)*512+j]=((i*512+j)*0x200000ULL)|0x83|((i==3 && j>=496)?0x18:0);
- }
+ if(bs->allocpages(1,2,info.identity_table_pages,&tables))return 0;
+ if(bs->allocpages(1,2,16,&stack_base)){bs->freepages(tables,info.identity_table_pages);return 0;}
+ if(!id_span(ID_MIN,stack_base,65536)||!id_build((volatile U*)tables,tables,info.identity_limit,(unsigned)info.identity_table_pages)){bs->freepages(stack_base,16);bs->freepages(tables,info.identity_table_pages);return 0;}
+ field("[mem] Identity limit: ",info.identity_limit);field("[mem] Identity table pages: ",info.identity_table_pages);
  field("Kernel CR3 prepared: ",tables);field("Kernel stack base: ",stack_base);
  return 1;
 }
@@ -251,6 +263,13 @@ S EFIAPI efi_main(P image, ST *st){
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
  hal_serial_init();
+ /* Interactive boot and multi-GiB reads can exceed the firmware boot timer.
+  * Disable only the UEFI boot-services watchdog; no runtime watchdog claim. */
+ S watchdog_status=bs->watchdog(0,0,0,0);
+ field("[fw] Watchdog disable status: ",watchdog_status);
+ if(watchdog_status==0x8000000000000003ULL)msg("[fw] No firmware watchdog available\r\n");
+ else if(watchdog_status){msg("[FAIL] Cannot disable firmware watchdog\r\n");goto stop;}
+
  say(L"[2] COM1 initialized\r\n");
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=hal_serial_status();if(lsr==0xff||!(lsr&1))break;(void)hal_serial_read();}
@@ -260,9 +279,10 @@ S EFIAPI efi_main(P image, ST *st){
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");
  if(!read_config(bs))goto stop;
+ unsigned ca,cb,cc,cd;hal_cpuid(0x80000000U,0,&ca,&cb,&cc,&cd);
+ if(ca<0x80000008U){msg("[FAIL] Physical address width unavailable\r\n");goto stop;}
+ hal_cpuid(0x80000008U,0,&ca,&cb,&cc,&cd);physical_cap=id_cpu_cap(ca&255);if(!physical_cap){msg("[FAIL] Physical address width invalid\r\n");goto stop;}
  if(!load_model(bs)){msg("[FAIL] Model load; power off VM.\r\n");goto stop;}
- /* 16GiB identity mapの範囲内にローダー全体があることを確認する。 */
- if((U)buf+sizeof(buf)>0x400000000ULL||(U)&info+sizeof(info)>0x400000000ULL||(U)kernel_enter>=0x400000000ULL){msg("[FAIL] Loader outside identity map\r\n");goto stop;}
  U cr0,cr4;hal_control_read(&cr0,&cr4);
  if(cr4&(1ULL<<12)){msg("[FAIL] Five-level paging unsupported\r\n");goto stop;}
  if(!prepare_kernel(bs)){msg("[FAIL] Kernel allocation\r\n");goto stop;}
@@ -287,6 +307,7 @@ S EFIAPI efi_main(P image, ST *st){
   size=sizeof(buf);key=0;stride=0;
   rc=bs->map(&size,buf,&key,&stride,&ver);
   if(rc||stride<sizeof(DESC)||size>sizeof(buf)||size%stride){msg("GetMemoryMap failed\r\n");field("status: ",rc);goto stop;}
+  U final_limit=0;if(!id_plan(buf,size,stride,physical_cap,&final_limit)||final_limit>info.identity_limit){msg("[FAIL] Final map exceeds identity plan\r\n");goto stop;}
   /* Reset per retry, then mark only the admitted PCI hole pages UC. */
   if(info.nic.stage==FW_NIC_MAP||info.nic.stage==FW_NIC_READY){
    info.nic.stage=FW_NIC_MAP;
@@ -300,7 +321,7 @@ S EFIAPI efi_main(P image, ST *st){
    }
    field("[fw-net] final map stage: ",info.nic.stage);
   }
-  info.magic=0x4c4c4d424f4f5431ULL;info.version=6;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
+  info.magic=0x4c4c4d424f4f5431ULL;info.version=8;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
   msg("[5] Final map acquired; calling ExitBootServices\r\n");
   rc=bs->exit_boot(image,key);
   if(!rc)goto exited;

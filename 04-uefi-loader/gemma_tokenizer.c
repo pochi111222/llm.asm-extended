@@ -12,3 +12,29 @@ int gt_encode(const GT*t,const unsigned char*p,size_t len,uint32_t*out,size_t ca
 static int byteval(const unsigned char*p,size_t n){if(n!=6||p[0]!='<'||p[1]!='0'||p[2]!='x'||p[5]!='>')return -1;int v=0;for(int i=3;i<5;i++){int c=p[i],d=c>='0'&&c<='9'?c-'0':c>='A'&&c<='F'?c-'A'+10:-1;if(d<0)return -1;v=v*16+d;}return v;}
 int gt_decode(const GT*t,const uint32_t*ids,size_t n,unsigned char*out,size_t cap,int skip){size_t w=0;for(size_t i=0;i<n;i++){if(ids[i]>=t->count)return -2;GTToken s=t->tokens[ids[i]];if(skip&&(s.flags&1))continue;const unsigned char*p=t->pool+s.offset;int b=byteval(p,s.len);if(b>=0){if(w==cap)return -1;out[w++]=(unsigned char)b;continue;}for(size_t j=0;j<s.len;){if(w==cap)return -1;if(j+3<=s.len&&eq(p+j,(const unsigned char*)"\xe2\x96\x81",3)){out[w++]=32;j+=3;}else out[w++]=p[j++];}}return w>2147483647u?-1:(int)w;}
 int gt_model_safe(const uint32_t*p,size_t n){while(n--)if(*p++>=262144)return 0;return 1;}
+
+/* STEP260: 4B has 262208 embedding rows, not 262208 usable text IDs.
+ * Keep legacy v3 policy and NASM argmax unchanged. 4B is text-only. */
+static int gt_4b_allowed(uint32_t id){return id<262144&&id!=255999&&id!=256000;}
+static int gt_special_is(const GT*t,uint32_t id,const char*s,size_t n){
+ return id<t->count&&t->tokens[id].len==n&&(t->tokens[id].flags&1)&&eq(t->pool+t->tokens[id].offset,(const unsigned char*)s,n);
+}
+int gt_4b_text_profile(const GT*t){
+ return t&&t->count==262145&&gt_special_is(t,2,"<bos>",5)&&gt_special_is(t,1,"<eos>",5)&&gt_special_is(t,105,"<start_of_turn>",15)&&gt_special_is(t,106,"<end_of_turn>",13)&&gt_special_is(t,255999,"<start_of_image>",16)&&gt_special_is(t,256000,"<end_of_image>",14)&&gt_special_is(t,262144,"<image_soft_token>",18);
+}
+int gt_text_safe(const uint32_t*p,size_t n,unsigned vocab){
+ if(vocab==262144)return gt_model_safe(p,n);
+ if(vocab!=262208)return 0;
+ while(n--)if(!gt_4b_allowed(*p++))return 0;
+ return 1;
+}
+/* Caller uses NASM argmax for v3. Full logits remain untouched for trace. */
+uint32_t gt_text_argmax(const float*x,unsigned vocab){
+ if(!x||vocab!=262208)return UINT32_MAX;
+ uint32_t best=UINT32_MAX;float max=0;
+ for(uint32_t i=0;i<262144;i++)if(gt_4b_allowed(i)){
+  union{float f;uint32_t u;} v={.f=x[i]};if((v.u&0x7f800000u)==0x7f800000u)return UINT32_MAX;
+  if(best==UINT32_MAX||x[i]>max){best=i;max=x[i];}
+ }
+ return best;
+}

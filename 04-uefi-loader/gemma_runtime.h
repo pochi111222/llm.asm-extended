@@ -1,6 +1,6 @@
 #ifndef GEMMA_RUNTIME_H
 #define GEMMA_RUNTIME_H
-/* ASMBIN v3 text runtime: validated 270M and 1B profiles. */
+/* STEP260 host prototype: v3 legacy and experimental v4 4B. */
 #define GEMMA_LAYERS 18
 #define GEMMA_CTX 2048
 #define GEMMA_KV_BYTES (18ULL*2048*256*4)
@@ -11,8 +11,10 @@ typedef struct {
 typedef struct {
  const unsigned char *embedding;
  const float *final_norm;
- GemmaLayer layer[26];
+ GemmaLayer layer[34];
  unsigned dim,hidden,layers,context;
+ unsigned q_heads,kv_heads,vocab,window;
+ float global_rope_factor;
  unsigned long long sizes[13],kv_bytes;
  float embed_scale;
  float *k,*v,*x,*residual,*normed,*q,*key,*value,*attn,*gate,*up,*scores,*logits;

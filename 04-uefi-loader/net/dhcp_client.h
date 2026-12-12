@@ -29,7 +29,7 @@ static inline unsigned dhcp_client_poll(struct dhcp_client *c,unsigned long long
  c->next=dhcp_deadline(now,1000ULL<<c->attempts++);return n;
 }
 static inline int dhcp_client_receive(struct dhcp_client *c,unsigned long long now,const unsigned char *f,unsigned n){
- struct dhcp_lease l;
+ struct dhcp_lease l={0};
  if(!c||!c->attempts||(c->state!=DHCP_SELECT&&c->state!=DHCP_REQUEST))return 0;
  if(c->attempts==4&&now>=c->next){c->state=DHCP_FAILED;return 0;}
  int t=dhcp_parse(f,n,c->mac,c->xid,&l);
@@ -58,7 +58,7 @@ static inline unsigned dhcp_maintenance_poll(struct dhcp_client *c,unsigned long
 }
 static inline unsigned dhcp_rebind_poll(struct dhcp_client *c,unsigned long long now,unsigned char *f,unsigned cap){return dhcp_maintenance_poll(c,now,0,f,cap);}
 static inline int dhcp_rebind_receive(struct dhcp_client *c,unsigned long long now,const unsigned char *f,unsigned n){
- struct dhcp_lease l;
+ struct dhcp_lease l={0};
  if(c->state!=DHCP_BOUND||!c->rebind_xid||!c->rebind_attempts||now>=c->expiry)return 0;
  int t=dhcp_parse(f,n,c->mac,c->rebind_xid,&l);
  if(!t||(!c->renew_broadcast&&!net_equal(l.server,c->offer.server,4)))return 0;

@@ -19,9 +19,9 @@ case "$GEMMA_SMP_TEST" in 0|1) ;; *) exit 2 ;; esac
 GEMMA_SELFTEST=${GEMMA_SELFTEST:-0}
 BOOT_SELFTEST=${BOOT_SELFTEST:-$GEMMA_SELFTEST}
 case "$BOOT_SELFTEST:$GEMMA_SELFTEST" in
-  0:0) iso="$out"/asm-llm-ext-v1.7.0-step259-rc3.iso ;;
-  1:0) iso="$out"/asm-llm-ext-v1.7.0-step259-rc3-boot-test.iso ;;
-  1:1) iso="$out"/asm-llm-ext-v1.7.0-step259-rc3-selftest.iso ;;
+  0:0) iso="$out"/asm-llm-ext-v1.8.0-step260-lab.iso ;;
+  1:0) iso="$out"/asm-llm-ext-v1.8.0-step260-lab-boot-test.iso ;;
+  1:1) iso="$out"/asm-llm-ext-v1.8.0-step260-lab-selftest.iso ;;
   *) echo "Invalid selftest flags (Gemma selftest requires boot selftest)" >&2; exit 2 ;;
 esac
 if [[ "$GEMMA_SMP_TEST" == 1 ]]; then

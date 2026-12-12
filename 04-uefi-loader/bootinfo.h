@@ -7,4 +7,5 @@ typedef struct {
  unsigned long long kernel_cr3, stack_base, rsdp, ap_page;
  BootConfig config;
  struct fw_nic_handoff nic;
+ unsigned long long identity_limit, identity_table_pages;
 } BOOTINFO;

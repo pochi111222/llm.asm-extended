@@ -24,7 +24,7 @@ int vm_alloc(struct vm_manager *v,pm_addr bytes,pm_addr align,pm_addr *out){
  r->pages=n;r->bytes=bytes;r->count=0;
  while(mapped<n){pm_addr count=n-mapped,p;
   if(r->count==VM_CHUNKS)goto fail;
-  while(!pm_alloc(v->mmu->pm,count,PM_PAGE,&p)){if(count==1)goto fail;count/=2;}
+  if(!pm_alloc_up_to(v->mmu->pm,count,PM_PAGE,&p,&count))goto fail;
   r->chunks[r->count++]=(struct pm_range){p,p+count*PM_PAGE};
   for(pm_addr j=0;j<count;j++){
    unsigned char *ptr=v->mmu->access(p+j*PM_PAGE);if(!ptr)goto fail;
