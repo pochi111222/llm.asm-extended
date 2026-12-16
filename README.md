@@ -1,3 +1,23 @@
+# asm-llm OS Extended v1.9.0
+
+A research project for running local language models on an independent x86-64 UEFI bare-metal OS,
+extending [llm.asm](https://github.com/alesha-pro/llm.asm).
+
+v1.9.0 adds diskless UEFI HTTP boot, read-only RAM file access to model/configuration,
+native networking after firmware handoff, and network-based runtime replacement of
+Gemma3 270M/1B. Conventional ISO/model disk and hybrid EFI/model disk boot remain available.
+
+- [v1.9.0 release notes and verification](RELEASE_V190.md)
+- [Network boot and deployment guide](scripts/netboot-v190/README.md)
+- [Earlier v1.8.0 release notes](RELEASE_V180.md)
+
+Build the normal x86-64 ISO using UEFI_OUT_DIR=build/v190 bash 04-uefi-loader/build.sh.
+Use the checked release binaries for the verified distribution. Model weights are prepared separately.
+The tested environment is x86-64 QEMU/OVMF on an ARM64 WSL2 host; ARM64 guest support is not part of this release.
+
+<details>
+<summary>v1.8.0 reference and project background</summary>
+
 # asm-llm OS Extended
 
 **v1.8.0 FINAL — 2026-12-12 — Bears Education Lab., Japan**
@@ -29,7 +49,7 @@ These are test verdict counts, not independent feature counts. Runtime tests exe
 
 ## Build and use
 
-On Ubuntu, install clang, lld, nasm, python3, binutils, file, dosfstools, mtools and xorriso. Run `UEFI_OUT_DIR=build/v180-rebuild bash 04-uefi-loader/build.sh`. This produces the historical `asm-llm-ext-v1.8.0-step260-lab.iso` build name. A fresh build is not the accepted release binary; use the published release ISO and verify SHA-256:
+On Ubuntu, install clang, lld, nasm, python3, binutils, file, dosfstools, mtools and xorriso. Run `UEFI_OUT_DIR=build/v180-rebuild bash 04-uefi-loader/build.sh`. This produces the earlier `asm-llm-ext-v1.8.0-step260-lab.iso` build name. A fresh build is not the accepted release binary; use the published release ISO and verify SHA-256:
 
 `d626d87e2935e52d5cefc552fd308289acf986c75bfc554200b279908f240235`
 
@@ -39,10 +59,12 @@ Use UEFI, Secure Boot disabled, a compatible x86-64 CPU (SSE2, AVX, AVX2, FMA, F
 
 STEP178b established 46/46 full-logit hash matches across Linux and bare metal for the same C/NASM runtime. STEP267 introduces COMPAT projection, not complete Hugging Face/PyTorch parity. FAST and COMPAT can differ in logits and token choices; reproducibility, generation quality, latency and precision are distinct. Gemma 4B is text-only; no arbitrary model support, native ARM/NPU port, live model swap or extended context is claimed. Physical PC and sustained maximum-load tests remain out of scope.
 
-Detailed research records and release history are preserved in tag `ext-v1.7.0` and [STEP documents](STEP268.md). See [release notes](RELEASE_V180.md) for limits.
+Earlier research and release material is preserved in tag `ext-v1.7.0` and [STEP documents](STEP268.md). See [release notes](RELEASE_V180.md) for limits.
 
 ## Attribution and license
 
 Based on Alexey Fateev's [llm.asm](https://github.com/alesha-pro/llm.asm), upstream baseline `48feccbfd57cb669440f31ff64958d95bb8b848e`. Original copyright and MIT permission notice retained in [LICENSE](LICENSE). Model weights have separate licenses. Extended research and documentation: [Bears Education Lab.](https://www.bears-education-lab.com/).
 
 Research software, not a production OS. Generated answers may be inaccurate.
+
+</details>

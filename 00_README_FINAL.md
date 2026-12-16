@@ -1,3 +1,10 @@
+# v1.9.0 release documentation
+
+See [RELEASE_V190.md](RELEASE_V190.md) and [network boot guide](scripts/netboot-v190/README.md).
+
+<details>
+<summary>v1.8.0 release reference</summary>
+
 # asm-llm OS Extended v1.8.0 FINAL
 
 2026-12-12 / STEP268 受入済みISOを凍結する方針 / 研究用途
@@ -10,11 +17,11 @@
 
 `d626d87e2935e52d5cefc552fd308289acf986c75bfc554200b279908f240235`
 
-実ISOの保存・公開は開発者の凍結手順によります。モデルディスク・設定ディスク・生ログは配布ISOに含めません。v1.7.0はタグ `ext-v1.7.0` と従来の `release_final/` に保持します（同ディレクトリの成績はv1.7の歴史的資料）。
+実ISOの保存・公開は開発者の凍結手順によります。モデルディスク・設定ディスク・生ログは配布ISOに含めません。v1.7.0はタグ `ext-v1.7.0` と従来の `release_final/` に保持します（同ディレクトリの成績はv1.7の過去の検証資料）。
 
 ## 起動と設定
 
-UEFI、Secure Boot無効、x86-64対応CPU、COM1シリアル。VMwareではまず270M、4GiB、4 vCPUを推奨。1B/4B/Qwenは連続物理メモリの確保状況を見て8GiBを検討してください。ホストの空きRAM・ディスクを確認し、他VMとの同時稼働を避けます。モデル形式は対応プロファイル・ASMBIN仕様に従い別途準備。4Bは [STEP260-VM-PREP.md](STEP260-VM-PREP.md) と [STEP260-INTEGRATION-LAB.md](STEP260-INTEGRATION-LAB.md) を参照（当時の未検証記述は歴史的記録）。
+UEFI、Secure Boot無効、x86-64対応CPU、COM1シリアル。VMwareではまず270M、4GiB、4 vCPUを推奨。1B/4B/Qwenは連続物理メモリの確保状況を見て8GiBを検討してください。ホストの空きRAM・ディスクを確認し、他VMとの同時稼働を避けます。モデル形式は対応プロファイル・ASMBIN仕様に従い別途準備。4Bは [STEP260-VM-PREP.md](STEP260-VM-PREP.md) と [STEP260-INTEGRATION-LAB.md](STEP260-INTEGRATION-LAB.md) を参照（当時の未検証記述は開発の記録）。
 
 標準CONFIGは `04-uefi-loader/CONFIG.INI.example`。
 
@@ -51,3 +58,5 @@ UEFI_OUT_DIR=build/v180-rebuild bash 04-uefi-loader/build.sh
 必要ツール: clang, lld-link, ld.lld, nasm, python3, awk, file, truncate, mkfs.vfat, mmd, mcopy, xorriso。再ビルドは別資産として扱い、受入済みISOを上書きしないこと（実行時は別の出力ディレクトリを指定してください）。旧累積ホスト試験はx86-64 Ubuntuで実施し、GCC/Clang・UBSan・NumPyを準備。ARMの新規共通処理試験はx86専用部分のSKIPを記録します。
 
 研究用。生成回答の正しさ、長期耐久、物理PC、最大構成を保証しません。
+
+</details>

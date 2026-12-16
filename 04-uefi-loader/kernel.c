@@ -15,6 +15,7 @@ typedef U S;
 #define EFIAPI __attribute__((ms_abi))
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 #include "bootinfo.h"
+#include "ramfs.h"
 #include "cpu_topology.h"
 #include "hal/hal_platform.h"
 static inline void idle(void){hal_idle();}
@@ -431,9 +432,9 @@ static int gemma_layout(const void *m,U n){
  field("Gemma tokenizer JSON bytes: ",len);field("Gemma embedding offset: ",e);field("Gemma layer offset: ",l);field("Gemma layer stride: ",stride);field("Gemma final norm offset: ",f);
  msg("[PASS] Gemma ASMBIN v3 layout\r\n");return 1;
 }
-static int model_test(BOOTINFO *bi){
- const void *m=(const void*)bi->model_address;U n=bi->model_bytes;
- if(n<128||bi->model_address>=LIMIT||n>LIMIT-bi->model_address)return 0;
+static int model_test(const RamFile *file){
+ const void *m=file->data;U n=file->bytes;
+ if(n<128||(U)m>=LIMIT||n>LIMIT-(U)m)return 0;
  /* Deliberately restrict this milestone to the known 1.7B v2 model shape. */
  if(H(MAGIC)!=0x4c4d5341||H(VERSION)!=2||H(FLAGS)!=7||H(DIM)!=2048||H(HIDDEN_DIM)!=6144||H(N_LAYERS)!=28||H(N_HEADS)!=16||H(N_KV_HEADS)!=8||H(HEAD_DIM)!=128||H(VOCAB_SIZE)!=151936||H(MAX_SEQ_LEN)<2048||H(HT_MASK)!=524287||Q(FILE_SIZE)!=n)return 0;
  U t=Q(OFF_TOKENIZER),e=Q(OFF_EMBED),l=Q(OFF_LAYERS),f=Q(OFF_FINAL_NORM),stride=Q(LAYER_STRIDE);
@@ -499,6 +500,47 @@ U sys_write_all(U fd,const char *s,U n){(void)fd;for(U i=0;i<n;i++)put(s[i]);ret
 static void dec(U n){char b[24];unsigned i=0;do{b[i++]=(char)('0'+n%10);n/=10;}while(n);while(i)put(b[--i]);}
 static void token_csv(const char *label,const unsigned *tokens,U n){msg(label);for(U i=0;i<n;i++){if(i)put(',');dec(tokens[i]);}msg("\r\n");}
 static int eq(const char*a,const char*b){while(*a&&*a==*b){a++;b++;}return *a==*b;}
+static RamFS bootfs;
+static int bootfs_mount(BOOTINFO *bi){
+ if(bi->config_bytes>sizeof(bi->config_data)||bi->model_bytes<128||
+    !id_span(LIMIT,(U)bi,sizeof(*bi))||!id_span(LIMIT,bi->model_address,bi->model_bytes))return 0;
+ if(checksum(bi->config_data,bi->config_bytes)!=bi->config_checksum)return 0;
+ if(!ramfs_add(&bootfs,"/CONFIG.INI",bi->config_data,bi->config_bytes,bi->config_checksum)||
+    !ramfs_add(&bootfs,"/MODEL.ASMBIN",(const void*)bi->model_address,bi->model_bytes,bi->model_checksum))return 0;
+ const RamFile *f=ramfs_open(&bootfs,"/CONFIG.INI");
+ char config[4097];
+ if(!f||!ramfs_read(f,0,config,f->bytes))return 0;
+ for(U i=0;i<f->bytes;i++)if(!config[i])return 0;
+ config[f->bytes]=0;BootConfig parsed=config_defaults();
+ if(!config_parse(config,&parsed))return 0;
+ _Static_assert(sizeof(BootConfig)==52,"BootConfig byte comparison requires no padding");
+ for(U i=0;i<sizeof(parsed);i++)
+  if(((const unsigned char*)&parsed)[i]!=((const unsigned char*)&bi->config)[i])return 0;
+ runtime_config=parsed;
+ field("[ramfs] CONFIG FNV1a64: ",f->hash);
+ field("[ramfs] model bytes: ",bi->model_bytes);
+ msg("[PASS] RAM-FS mounted; selected CONFIG and model; zero-copy model\r\n");return 1;
+}
+static int bootfs_command(const char *cmd){
+ if(eq(cmd,"/ls")){
+  for(unsigned i=0;i<bootfs.count;i++){
+   const RamFile *f=bootfs.file+i;
+   msg("[ramfs] ");msg(f->path);msg(" bytes=");dec(f->bytes);msg(" fnv=");hx(f->hash);msg("\r\n");
+  }
+  return 1;
+ }
+ if(eq(cmd,"/cat /CONFIG.INI")){
+  const RamFile *f=ramfs_open(&bootfs,"/CONFIG.INI");
+  if(!f){msg("[ramfs] file not found\r\n");return 1;}
+  for(U i=0;i<f->bytes;i++){
+   unsigned char c;if(!ramfs_read(f,i,&c,1))break;
+   if(c=='\n'){put('\r');put('\n');}
+   else if(c!='\r')put(c=='\t'||(c>=32&&c<127)?(char)c:'?');
+  }
+  msg("\r\n");return 1;
+ }
+ return 0;
+}
 static void stats(const char *label,U n,U passes,U elapsed,U hz){msg(label);dec(n);msg(" tok");if(hz&&elapsed){U ms=(U)((double)elapsed*1000.0/(double)hz);U rate=(U)((double)passes*(double)hz*100.0/(double)elapsed);msg(" in ");dec(ms);msg(" ms (");dec(rate/100);put('.');put('0'+(rate/10)%10);put('0'+rate%10);msg(" tok/s)");}else msg(" (timer unavailable)");}
 static void profile_ms(const char *label,U t,U hz){msg(label);dec(hz?(U)((double)t*1000.0/(double)hz):0);msg(" ms\r\n");}
 static void profile_report(U hz){
@@ -507,6 +549,8 @@ static void profile_report(U hz){
 }
 #include "net/inference.h"
 static struct web_api shared_api;
+static int model_ready;
+static int model_switch_command(const char *);
 static void network_pump(void);
 static void network_service(void);
 static void network_start(BOOTINFO *,const char *,int);
@@ -525,7 +569,7 @@ static void chat_loop(void){
  U pos=0,seq=runtime_config.context,vocab=C(VOCAB_SIZE),hz=timer_hz();int think=0,trace=0;
  unsigned *prompt=(unsigned*)C(BUF_PROMPT);float *logits=(float*)C(BUF_LOGITS);
  unsigned *generated=(unsigned*)C(BUF_GEN);
- field("TSC Hz: ",hz);msg("asm-llm OS Extended v1.8.0-step260-lab | UEFI | selectable cores\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /cpu, /backend, /bench, /net, /trace, /notrace, /profile, /noprofile, /cores, /halt, /help)\r\n");
+ field("TSC Hz: ",hz);msg("asm-llm OS Extended v1.9.0 | UEFI | selectable cores\r\nInteractive Bare-Metal Chat (/clear, /think, /nothink, /mem, /cpu, /backend, /bench, /net, /trace, /notrace, /profile, /noprofile, /cores, /halt, /help)\r\n");
  for(;;){msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input rejected\r\n");continue;}if(!line[0])continue;
  if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){pos=0;msg("[chat] history cleared (ctx=0/");dec(seq);msg(")\r\n");continue;}
  if(eq(line,"/think")||eq(line,"/nothink")){think=eq(line,"/think");msg(think?"[mode] think=1\r\n":"[mode] think=0\r\n");continue;}
@@ -536,6 +580,7 @@ static void chat_loop(void){
  }
  }
  if(eq(line,"/profile")||eq(line,"/noprofile")){profiling=eq(line,"/profile");msg(profiling?"[profile] enabled\r\n":"[profile] disabled\r\n");continue;}
+ if(bootfs_command(line))continue;
  if(eq(line,"/cpu")){cpu_report();continue;}
  if(eq(line,"/backend")){numeric_report();continue;}
  if(eq(line,"/bench")){cpu_bench(!!get32(g_ctx,CTX_FP16_SCALES));continue;}
@@ -643,16 +688,17 @@ int gemma_attention_dispatch(GemmaRuntime *r,unsigned l,unsigned pos){
 }
 #include "gemma_smp_test.inc"
 #include "network_runtime.inc"
+#include "model_switch.inc"
 /* 新しいスタック上で実行する診断カーネル。 */
 void EFIAPI kernel_main(BOOTINFO *bi){
  U cr3,rsp;hal_execution_state(&cr3,&rsp);
  msg("[6] Independent kernel entered\r\n");field("Kernel CR3: ",cr3);field("Kernel RSP: ",rsp);
- if(cr3!=bi->kernel_cr3||rsp<bi->stack_base||rsp>=bi->stack_base+65536||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=8||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
+ if(cr3!=bi->kernel_cr3||rsp<bi->stack_base||rsp>=bi->stack_base+65536||bi->magic!=0x4c4c4d424f4f5431ULL||bi->version!=9||bi->size!=sizeof(*bi)){msg("[FAIL] Kernel handoff\r\n");goto halt;}
  unsigned ia,ib,ic,ie;cpuid(0x80000000U,0,&ia,&ib,&ic,&ie);if(ia<0x80000008U){msg("[FAIL] Physical address width unavailable\r\n");goto halt;}
  cpuid(0x80000008U,0,&ia,&ib,&ic,&ie);U physical_cap=id_cpu_cap(ia&255);
  if(!physical_cap||bi->identity_limit>physical_cap||!id_limit_valid(bi->identity_limit)||bi->identity_table_pages!=id_pages(bi->identity_limit)||(bi->kernel_cr3&4095)||!id_span(ID_MIN,bi->kernel_cr3,bi->identity_table_pages*4096)||!id_span(ID_MIN,bi->stack_base,65536)||!x86_identity_set_limit(bi->identity_limit)){msg("[FAIL] Identity handoff\r\n");goto halt;}
  identity_limit=bi->identity_limit;field("[mem] Identity limit: ",LIMIT);field("[mem] Identity table pages: ",bi->identity_table_pages);
- runtime_config=bi->config;
+ if(!bootfs_mount(bi)){msg("[FAIL] RAM-FS mount or CONFIG mismatch\r\n");goto halt;}
  if(runtime_config.context<512||runtime_config.context>2048||runtime_config.context%16||runtime_config.cores<1||runtime_config.cores>CPU_LIMIT||runtime_config.max_tokens<1||runtime_config.max_tokens>1024||runtime_config.numeric_backend>NUM_COMPAT)goto halt;
  if(GEMMA_SELFTEST&&runtime_config.context!=2048){msg("[FAIL] Numerical selftest requires ContextSize=2048\r\n");goto halt;}
  field("Configured ContextSize: ",runtime_config.context);field("Configured Cores: ",runtime_config.cores);field("Configured MaxTokens: ",runtime_config.max_tokens);
@@ -672,14 +718,20 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  if(BOOT_SELFTEST&&!mailbox_test()){msg("[FAIL] AP mailbox; power off VM.\r\n");goto halt;}
  if(BOOT_SELFTEST&&!parallel_test()){msg("[FAIL] Parallel matmul; power off VM.\r\n");goto halt;}
  if(!vm_live_init(bi)||(BOOT_SELFTEST&&!vm_live_test())){msg("[FAIL] VM live init\r\n");goto halt;}
- if(bi->model_bytes<128||bi->model_address>=LIMIT||bi->model_bytes>LIMIT-bi->model_address){msg("[FAIL] Model bounds\r\n");goto halt;}
- const void *model=(const void*)bi->model_address;
+ const RamFile *model_file=ramfs_open(&bootfs,"/MODEL.ASMBIN");
+ if(!model_file||model_file->bytes<128||!id_span(LIMIT,(U)model_file->data,model_file->bytes)){msg("[FAIL] Model bounds\r\n");goto halt;}
+ const void *model=model_file->data;U model_bytes=model_file->bytes;
+ msg("[ramfs] inference model opened /MODEL.ASMBIN\r\n");
  if(get32(model,4)==3||get32(model,4)==4){
   msg("Architecture: Gemma3\r\n");
-  if(get32(model,4)==3&&!gemma_layout(model,bi->model_bytes)){msg("[FAIL] Gemma layout\r\n");goto halt;}
-  U gh=checksum(model,bi->model_bytes);field("Kernel model FNV1a64: ",gh);
-  if(gh!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
+  if(get32(model,4)==3&&!gemma_layout(model,model_bytes)){msg("[FAIL] Gemma layout\r\n");goto halt;}
+  U gh=checksum(model,model_bytes);field("Kernel model FNV1a64: ",gh);
+  if(gh!=model_file->hash){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
   msg("[PASS] Kernel model checksum\r\n");
+  if(get32(model,4)==3){
+   switch_adopted=boot_model_adopt(bi);
+   msg(switch_adopted?"[model] boot weight ownership adopted\r\n":"[model] boot weights not reclaimable; switching disabled\r\n");
+  }
   struct workspace_plan wp;
   if(!ws_gemma(get32(model,8),get32(model,12),get32(model,16),get32(model,20),get32(model,24),get32(model,32),runtime_config.context,&wp)){msg("[FAIL] Gemma workspace profile\r\n");goto halt;}
   field("[mem] Gemma workspace required: ",wp.total);
@@ -687,7 +739,7 @@ void EFIAPI kernel_main(BOOTINFO *bi){
   field("[mem] Workspace physical free: ",vm_live_free());
   if(!ws_fits(vm_live_free(),wp.total,0)){msg("[FAIL] Gemma workspace memory budget\r\n");goto halt;}
   U before=free_bytes();
-  if(!gemma_init_context(&gemma,model,bi->model_bytes,inference_allocate,runtime_config.context)){msg("[FAIL] Gemma runtime init\r\n");goto halt;}
+  if(!gemma_init_context(&gemma,model,model_bytes,inference_allocate,runtime_config.context)){msg("[FAIL] Gemma runtime init\r\n");goto halt;}
   if(get32(model,4)==4)msg("[PASS] Gemma ASMBIN v4 layout and runtime validation\r\n");
   field("Gemma layers: ",gemma.layers);field("Gemma hidden size: ",gemma.dim);field("Gemma intermediate size: ",gemma.hidden);
   field("Gemma arena base: ",(U)gemma.arena);field("Gemma arena bytes: ",gemma.arena_bytes);
@@ -703,13 +755,13 @@ void EFIAPI kernel_main(BOOTINFO *bi){
   if(!tokneed||tokneed>~0ULL-128||!ws_fits(vm_live_free(),tokneed+128,0)||!gt_boot(model,gemma.vocab)){msg("[FAIL] Gemma tokenizer boot\r\n");goto halt;}
   field("Allocator free after tokenizer: ",free_bytes());
   if(BOOT_SELFTEST&&!gt_chat_boot()){msg("[FAIL] Gemma chat template\r\n");goto halt;}
-  msg("asm-llm OS Extended v1.8.0-step260-lab | UEFI | Gemma3\r\n");
+  msg("asm-llm OS Extended v1.9.0 | UEFI | Gemma3\r\n");
 #if GEMMA_SELFTEST
   msg("[mode] GEMMA_SELFTEST=1\r\n");
   if(gemma.dim!=640){msg("[INFO] Legacy numerical selftest requires 270M; use SMP test for 1B\r\n");goto halt;}
   gstack=bi->stack_base;*(volatile U*)gstack=guardword;
   if(!gemma_forward_test()){msg("[FAIL] Gemma forward test\r\n");goto halt;}
-  if(checksum(model,bi->model_bytes)!=gh){msg("[FAIL] Gemma model changed\r\n");goto halt;}
+  if(checksum(model,model_bytes)!=gh){msg("[FAIL] Gemma model changed\r\n");goto halt;}
   msg("[PASS] Gemma generation vectors emitted; host comparison required\r\n");
   msg("[DONE] Gemma STEP 178; power off VM.\r\n");
 #else
@@ -723,12 +775,13 @@ void EFIAPI kernel_main(BOOTINFO *bi){
  field("Effective inference cores: ",inference_cores);
   numeric_activate(1);
   network_start(bi,gemma.dim==640?"gemma3-270m":gemma.dim==1152?"gemma3-1b":"gemma3-4b",1);
-  gemma_chat_loop(bi->model_bytes);
+  model_ready=1;
+  gemma_chat_loop();
 #endif
   goto halt;
  }
  msg("Architecture: Qwen3\r\n");
- if(!model_test(bi)){msg("[FAIL] Model initialization\r\n");goto halt;}
+ if(!model_test(model_file)){msg("[FAIL] Model initialization\r\n");goto halt;}
  if(BOOT_SELFTEST&&!forward_test()){msg("[FAIL] Transformer forward self-test\r\n");goto halt;}
  if(ap_available()){
   parallel_hz=timer_hz();if(!parallel_hz)goto halt;
@@ -741,9 +794,9 @@ void EFIAPI kernel_main(BOOTINFO *bi){
   }ap_counts();
   inference_cores=1;
  }
- field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",bi->model_bytes);
- U hash=checksum((const unsigned char*)bi->model_address,bi->model_bytes);field("Kernel model FNV1a64: ",hash);
- if(hash!=bi->model_checksum){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
+ field("Kernel model address: ",bi->model_address);field("Kernel model bytes: ",model_bytes);
+ U hash=checksum((const unsigned char*)bi->model_address,model_bytes);field("Kernel model FNV1a64: ",hash);
+ if(hash!=model_file->hash){msg("[FAIL] Kernel model checksum\r\n");goto halt;}
  msg("[PASS] Kernel model checksum\r\n");
  if((BOOT_SELFTEST&&!ap_idle_test())||!ap_set_awake(1)){msg("[FAIL] AP idle test\r\n");goto halt;}
  inference_cores=runtime_config.cores<=online_cores?runtime_config.cores:online_cores;

@@ -11,24 +11,27 @@ static int gstep(unsigned token,unsigned pos,int logits){
  return !logits||gemma_finish(&gemma);
 }
 static void gclear(void){gcount=gused=gpos=0;}
-static void gemma_chat_loop(U modelbytes){
+static void gemma_chat_loop(void){
  U hz=timer_hz(),baseline=free_bytes();int trace=0;
- msg("Interactive Gemma3 Chat (selectable cores; /clear /mem /cpu /backend /bench /net /trace /notrace /cores /halt /help)\r\n");
+ msg("Interactive Gemma3 Chat (selectable cores; /clear /mem /cpu /backend /bench /net /trace /notrace /cores /ls /cat /model /halt /help)\r\n");
  for(;;){
   msg("\r\nasm-llm> ");if(!readline()){msg("[chat] input rejected\r\n");continue;}if(!line[0])continue;
   if(eq(line,"/clear")||eq(line,"/new")||eq(line,"/reset")){gclear();msg("[chat] history cleared (ctx=0/");dec(runtime_config.context);msg(")\r\n");continue;}
   if(eq(line,"/halt")||eq(line,"/quit")||eq(line,"exit")){msg("[DONE] Power off VM.\r\n");return;}
   if(eq(line,"/trace")||eq(line,"/notrace")){trace=eq(line,"/trace");msg(trace?"[trace] enabled\r\n":"[trace] disabled\r\n");continue;}
+  if(bootfs_command(line))continue;
+  if(model_switch_command(line)){baseline=free_bytes();continue;}
   if(eq(line,"/cpu")){cpu_report();continue;}
   if(eq(line,"/backend")){numeric_report();continue;}
   if(eq(line,"/bench")){cpu_bench(1);continue;}
   if(eq(line,"/net")){network_report();continue;}
-  if(eq(line,"/mem")){field("Model bytes: ",modelbytes);field("Arena bytes: ",gemma.arena_bytes);field("KV cache bytes: ",2*gemma.kv_bytes);field("Attention scratch bytes: ",gemma.sizes[11]);field("Allocator free bytes: ",free_bytes());vm_report();msg("ctx=");dec(gpos);put('/');dec(runtime_config.context);msg("\r\n");continue;}
+  if(eq(line,"/mem")){const RamFile *f=ramfs_open(&bootfs,"/MODEL.ASMBIN");field("Model bytes: ",f?f->bytes:0);field("Arena bytes: ",gemma.arena_bytes);field("KV cache bytes: ",2*gemma.kv_bytes);field("Attention scratch bytes: ",gemma.sizes[11]);field("Allocator free bytes: ",free_bytes());vm_report();msg("ctx=");dec(gpos);put('/');dec(runtime_config.context);msg("\r\n");continue;}
   {unsigned requested;int cmd=cpu_command(line,inference_cores,online_cores,&requested);
    if(cmd){if(cmd<0){msg("[cores] CPU unavailable or invalid count\r\n");continue;}inference_cores=requested;msg("[cores] inference cores=");dec(inference_cores);msg(" online=");dec(online_cores);msg("\r\n");continue;}}
 
   if(eq(line,"/nothink")){msg("[mode] think=0\r\n");continue;}
-  if(eq(line,"/help")||line[0]=='/'){msg("/clear /mem /cpu /backend /bench /net /trace /notrace /cores 1-32 /nothink /halt /help\r\n");continue;}
+  if(eq(line,"/help")||line[0]=='/'){msg("/clear /mem /cpu /backend /bench /net /trace /notrace /cores 1-32 /nothink /ls /cat /CONFIG.INI /model /halt /help\r\n");continue;}
+  if(!model_ready){msg("[model] no model loaded; use /model\r\n");continue;}
   if(!utf8_ok((unsigned char*)line)){msg("[chat] invalid UTF-8\r\n");continue;}
   unsigned len=(unsigned)str_len(line);int n=-1;
   if(gcount+2<=64&&len<=sizeof(ghist)-gused){

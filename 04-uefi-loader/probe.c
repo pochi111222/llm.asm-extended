@@ -1,4 +1,4 @@
-/* v1.7.0-step258b-rc2: UEFIモデルロード、BootInfo構築、独立カーネルへの移行。 */
+/* v1.9.0: UEFIモデルロード、BootInfo構築、独立カーネルへの移行。 */
 typedef unsigned long long U;
 typedef unsigned short C;
 typedef void *P;
@@ -8,7 +8,7 @@ typedef struct { U sig; unsigned rev,size,crc,res; } HDR;
 typedef struct OUT OUT;
 struct OUT { P reset; S (EFIAPI *print)(OUT*,C*); };
 typedef struct { HDR h; P vendor; unsigned revision; P cinhandle,cin,cout_handle; OUT *out; P errhandle,err,runtime; struct BS *bs; U config_count; P config; } ST;
-typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); P before_handle[9]; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P monotonic; S (EFIAPI *stall)(U); S (EFIAPI *watchdog)(U,U,U,C*); P connect; S (EFIAPI *disconnect)(P,P,P); S (EFIAPI *open_protocol)(P,P,P*,P,P,unsigned); P close_protocol,open_info,protocols; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
+typedef struct BS { HDR h; P raise,restore; S (EFIAPI *allocpages)(unsigned,unsigned,U,U*); S (EFIAPI *freepages)(U,U); S (EFIAPI *map)(U*,P,U*,U*,unsigned*); P allocpool; S (EFIAPI *freepool)(P); S (EFIAPI *create_event)(unsigned,U,P,P,P*); P set_timer,wait_event,signal_event; S (EFIAPI *close_event)(P); S (EFIAPI *check_event)(P); P install_protocol,reinstall_protocol,uninstall_protocol; S (EFIAPI *handle)(P,P,P*); P before_exit[9]; S (EFIAPI *exit_boot)(P,U); P monotonic; S (EFIAPI *stall)(U); S (EFIAPI *watchdog)(U,U,U,C*); S (EFIAPI *connect)(P,P,P,unsigned char); S (EFIAPI *disconnect)(P,P,P); S (EFIAPI *open_protocol)(P,P,P*,P,P,unsigned); P close_protocol,open_info,protocols; S (EFIAPI *locate)(unsigned,P,P,U*,P**); } BS;
 typedef struct { unsigned type,pad; U phys,virt,pages,attr; } DESC;
 static unsigned char buf[262144] __attribute__((aligned(8)));
 static OUT *out;
@@ -34,6 +34,7 @@ typedef struct FILE FILE;
 struct FILE { U rev; S (EFIAPI *open)(FILE*,FILE**,C*,U,U); S (EFIAPI *close)(FILE*); P del; S (EFIAPI *read)(FILE*,U*,P); P write,getpos,setpos; S (EFIAPI *getinfo)(FILE*,P,U*,P); };
 typedef struct FS FS;
 struct FS { U rev; S (EFIAPI *root)(FS*,FILE**); };
+_Static_assert(__builtin_offsetof(BS,create_event)==80 && __builtin_offsetof(BS,check_event)==120,"Event ABI");
 _Static_assert(__builtin_offsetof(BS,handle)==152,"handle ABI");
 _Static_assert(__builtin_offsetof(BS,locate)==312,"locate ABI");
 _Static_assert(__builtin_offsetof(BS,watchdog)==256,"watchdog ABI");
@@ -41,6 +42,42 @@ _Static_assert(__builtin_offsetof(BS,disconnect)==272,"disconnect ABI");
 _Static_assert(__builtin_offsetof(BS,open_protocol)==280,"open protocol ABI");
 #include "hal/x86_64/pci.h"
 #include "uefi_nic.inc"
+_Static_assert(__builtin_offsetof(BS,connect)==264,"ConnectController ABI");
+#define EFI_NOT_FOUND 0x800000000000000eULL
+#ifdef BM19_NETBOOT
+/* Experimental boot bundle: generated from a verified release ISO. The
+ * model remains on a local disk in this step. No firmware HTTP client yet. */
+#include "netboot_payload.h"
+#ifdef BM19_REMOTE_MODEL
+#include "netboot_remote.h"
+#include "netboot_http.inc"
+#endif
+static GUID root_bridge_guid={0x2f707ebb,0x4a1a,0x11d4,{0x9a,0x38,0,0x90,0x27,0x3f,0xc1,0x4d}};
+/* Network-first firmware may not have connected storage drivers. Connect
+ * PCI root bridges non-recursively, then only mass-storage controllers.
+ * Do not disconnect/reconnect the active network controller. */
+static void netboot_connect_storage(BS *bs){
+ P *handles=0;U count=0;S rc=bs->locate(2,&root_bridge_guid,0,&count,&handles);
+ field("[netboot] root bridge locate status: ",rc);
+ if(!rc){
+  for(U i=0;i<count;i++)field("[netboot] root bridge connect: ",bs->connect(handles[i],0,0,0));
+  bs->freepool(handles);
+ }
+ handles=0;count=0;rc=bs->locate(2,&pci_io_guid,0,&count,&handles);
+ field("[netboot] PCI locate status: ",rc);
+ if(rc)return;
+ U found=0;
+ for(U i=0;i<count;i++){
+  EFI_PCI_IO *io=0;U seg,b,d,f;
+  if(bs->handle(handles[i],&pci_io_guid,(P*)&io)||!io||!io->location||io->location(io,&seg,&b,&d,&f)||seg||b>255||d>31||f>7)continue;
+  unsigned cls=hal_pci_read(0,(unsigned)b,(unsigned)d,(unsigned)f,8)>>24;
+  if(cls!=1)continue;
+  found++;field("[netboot] storage BDF: ",(b<<8)|(d<<3)|f);
+  field("[netboot] storage connect status: ",bs->connect(handles[i],0,0,1));
+ }
+ bs->freepool(handles);field("[netboot] storage controllers: ",found);
+}
+#endif
 static U fileinfo[512];
 static U checksum(const unsigned char *p,U n){U h=14695981039346656037ULL;for(U i=0;i<n;i++)h=(h^p[i])*1099511628211ULL;return h;}
 /* Split format: MODEL.SPL contains one little-endian uint64 total size.
@@ -113,27 +150,80 @@ static void decimal(unsigned n){if(n>=10)decimal(n/10);put('0'+n%10);}
 /* CONFIG.INI on a non-model, non-kernel volume overrides ISO defaults.
  * Reject ambiguous duplicate configuration volumes. */
 static char config_text[4097];
+static unsigned char config_saved[2][4096];
+static U config_saved_bytes[2];
+static void config_snapshot_offer(ConfigSources *s,unsigned priority,char *text,U n,int ok){
+ if(ok&&n<=sizeof(config_saved[0])){
+  config_saved_bytes[priority]=n;
+  for(U i=0;i<n;i++)((volatile unsigned char*)config_saved[priority])[i]=(unsigned char)text[i];
+ }
+ config_offer(s,priority,text,n,ok);
+}
+static void config_snapshot_select(unsigned source){
+ static const unsigned char defaults[]=
+ "[Runtime]\nContextSize=2048\nCores=1\nMaxTokens=1024\nNumericBackend=FAST\n"
+ "[Boot]\nModelSelect=MENU\nDefaultModel=AUTO\n"
+ "[Network]\nEnabled=0\nDHCP=1\nIPAddress=0.0.0.0\nSubnetMask=0.0.0.0\nGateway=0.0.0.0\n"
+ "[Web]\nEnabled=0\nPort=8080\n";
+ const unsigned char *p=defaults;U n=sizeof(defaults)-1;
+ if(source==CONFIG_ISO||source==CONFIG_EXTERNAL){
+  unsigned j=source==CONFIG_EXTERNAL?1:0;p=config_saved[j];n=config_saved_bytes[j];
+ }
+ for(U i=0;i<n;i++)((volatile unsigned char*)info.config_data)[i]=p[i];
+ info.config_bytes=n;info.config_checksum=checksum(p,n);
+}
 static int read_config(BS *bs){
+#ifdef BM19_REMOTE_MODEL
+ BM_REMOTE remote;
+ if(!bm_remote_open(bs,&remote,BM19_CONFIG_URL,4096))return 0;
+ U n=remote.size;int ok=bm_remote_read(&remote,config_text,n);bm_remote_close(&remote);
+ ConfigSources remote_sources;config_sources_init(&remote_sources);
+ config_snapshot_offer(&remote_sources,0,config_text,n,ok);
+ if(remote_sources.bad[0]||config_resolve(&remote_sources,&info.config)!=CONFIG_ISO)return 0;
+ config_snapshot_select(CONFIG_ISO);msg("[config] HTTP CONFIG.INI\r\n");return 1;
+#else
  P *handles=0;U count=0;ConfigSources sources;
  config_sources_init(&sources);info.config=config_defaults();
- if(bs->locate(2,&fs_guid,0,&count,&handles))return 0;
+#ifdef BM19_NETBOOT
+ if(sizeof(bm19_config)>4096)return 0;
+ for(U i=0;i<sizeof(bm19_config);i++)config_text[i]=(char)bm19_config[i];
+ config_snapshot_offer(&sources,0,config_text,sizeof(bm19_config),1);
+#endif
+ S locate_rc=bs->locate(2,&fs_guid,0,&count,&handles);
+ field("[config] filesystem locate status: ",locate_rc);
+ field("[config] filesystem count: ",count);
+#ifdef BM19_NETBOOT
+ if(locate_rc&&locate_rc!=EFI_NOT_FOUND)return 0;
+ if(locate_rc==EFI_NOT_FOUND){count=0;handles=0;}
+#else
+ if(locate_rc)return 0;
+#endif
  for(U i=0;i<count;i++){
   FS *fs=0;FILE *root=0,*f=0,*k=0;U bytes=0;unsigned split=0;
   if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue;
   if(inspect_volume(root,&bytes,&split)){root->close(root);continue;}
   unsigned priority=1;
   if(!root->open(root,&k,L"\\KERNEL.ELF",1,0)){k->close(k);priority=0;}
+#ifdef BM19_NETBOOT
+  /* Embedded boot bundle replaces the ISO tier; external config still wins. */
+  if(!priority){root->close(root);continue;}
+#endif
   if(!root->open(root,&f,L"\\CONFIG.INI",1,0)){
    U n=0;int ok=file_size(f,&n)&&n<=4096;U got=n;
    if(ok)ok=!f->read(f,&got,config_text)&&got==n;
-   f->close(f);config_offer(&sources,priority,config_text,n,ok);
+   f->close(f);config_snapshot_offer(&sources,priority,config_text,n,ok);
   }root->close(root);
- }bs->freepool(handles);
+ }if(handles)bs->freepool(handles);
  if(sources.bad[0])msg("[WARN] Invalid or duplicate ISO CONFIG.INI; ignored\r\n");
  if(sources.bad[1])msg("[WARN] Invalid or duplicate external CONFIG.INI; ignored\r\n");
- unsigned source=config_resolve(&sources,&info.config);
+ unsigned source=config_resolve(&sources,&info.config);config_snapshot_select(source);
+#ifdef BM19_NETBOOT
+ msg(source==CONFIG_EXTERNAL?"[config] external\r\n":source==CONFIG_ISO?"[config] embedded\r\n":"[config] defaults\r\n");
+#else
  msg(source==CONFIG_EXTERNAL?"[config] external\r\n":source==CONFIG_ISO?"[config] ISO\r\n":"[config] defaults\r\n");
+#endif
  return 1;
+#endif
 }
 static unsigned select_model(void){
  for(unsigned i=0;i<candidate_count;i++){
@@ -168,7 +258,48 @@ static unsigned select_model(void){
   else invalid=1;
  }
 }
+#ifdef BM19_REMOTE_MODEL
+/* Read into the same high physical model allocation as the FAT path.
+ * Only the 1 MiB low-memory bounce buffer is additional model storage. */
+static int load_remote_model(BS *bs){
+ BM_REMOTE r;U addr=0,pages=0,bounce=0xffffffffULL;int allocated=0,bounced=0,ok=0;
+ const U chunk_max=0x100000ULL;
+ if(!bm_remote_open(bs,&r,BM19_MODEL_URL,MODEL_MAX_BYTES))return 0;
+ U bytes=r.size;
+ if(bytes<128||!bm_remote_read(&r,header,128)||!header_ok(bytes)){msg("[FAIL] HTTP ASMBIN header\r\n");goto end;}
+ field("Model file bytes: ",bytes);
+ U size=sizeof(buf),key=0,stride=0;unsigned ver=0;struct model_memory_plan plan;
+ S rc=bs->map(&size,buf,&key,&stride,&ver);
+ if(rc||!model_memory_plan_bounded(buf,size,stride,bytes,physical_cap,&plan)||!plan.address){msg("[FAIL] HTTP model memory plan\r\n");goto end;}
+ addr=plan.address;pages=plan.pages;
+ rc=bs->allocpages(2,2,pages,&addr);if(rc){field("[http] AllocatePages: ",rc);goto end;}allocated=1;
+ if(addr!=plan.address)goto end;
+ rc=bs->allocpages(1,2,chunk_max/4096,&bounce);if(rc){field("[http] Bounce allocation: ",rc);goto end;}bounced=1;
+ field("Model address: ",addr);field("Bounce address: ",bounce);
+ for(U i=0;i<128;i++)((volatile unsigned char*)addr)[i]=((unsigned char*)header)[i];
+ U done=128,next=0x10000000ULL;
+ while(done<bytes){
+  U chunk=bytes-done;if(chunk>chunk_max)chunk=chunk_max;
+  if(!bm_remote_read(&r,(P)bounce,chunk)){field("[http] failed offset: ",done);goto end;}
+  for(U i=0;i<chunk;i++)((volatile unsigned char*)(addr+done))[i]=((unsigned char*)bounce)[i];
+  done+=chunk;if(done>=next||done==bytes){field("Loaded bytes: ",done);while(next<=done)next+=0x10000000ULL;}
+ }
+ if(r.left)goto end;
+ U hash=checksum((const unsigned char*)addr,bytes);
+ field("Model FNV1a64: ",hash);
+ if(hash!=BM19_MODEL_EXPECTED_FNV){msg("[FAIL] HTTP model expected checksum mismatch\r\n");goto end;}
+ info.model_address=addr;info.model_bytes=bytes;info.model_checksum=hash;ok=1;
+ end:bm_remote_close(&r);
+ if(bounced&&bs->freepages(bounce,chunk_max/4096))bm_http_fatal();
+ if(!ok&&allocated&&bs->freepages(addr,pages))bm_http_fatal();
+ if(ok){msg("[PASS] HTTP model stream complete\r\n");msg("[PASS] Model loaded and header checked\r\n");}
+ return ok;
+}
+#endif
 static int load_model(BS *bs){
+#ifdef BM19_REMOTE_MODEL
+ return load_remote_model(bs);
+#else
  FILE *f=0;S rc;U bytes=0;FS *fs=0;
  if(!discover_models(bs)){msg("Model not found\r\n");return 0;}
  unsigned j=select_model();field("Selected model: ",j+1);
@@ -221,6 +352,7 @@ static int load_model(BS *bs){
 close_model:
  if(f)f->close(f);
  model_root->close(model_root);return 0;
+#endif
 }
 /* 独立ページテーブルとスタック。UEFI LoaderDataとして予約する。 */
 extern void EFIAPI kernel_enter(U cr3,U stack,BOOTINFO *bi,U entry) __attribute__((noreturn));
@@ -243,6 +375,12 @@ typedef struct { unsigned char ident[16]; unsigned short type,machine; unsigned 
 typedef struct { unsigned type,flags; U offset,vaddr,paddr,filesz,memsz,align; } PH;
 static unsigned char elf[262144] __attribute__((aligned(8)));
 static U load_kernel(BS *bs){
+#ifdef BM19_NETBOOT
+ U bytes=sizeof(bm19_kernel);
+ if(bytes<sizeof(EH)||bytes>sizeof(elf))return 0;
+ for(U i=0;i<bytes;i++)((volatile unsigned char*)elf)[i]=bm19_kernel[i];
+ msg("[netboot] embedded KERNEL.ELF\r\n");
+#else
  P *handles=0; U count=0; FILE *f=0;
  if(bs->locate(2,&fs_guid,0,&count,&handles))return 0;
  for(U i=0;i<count;i++){FS *fs=0;FILE *root=0;if(bs->handle(handles[i],&fs_guid,(P*)&fs)||fs->root(fs,&root))continue; S rc=root->open(root,&f,L"\\KERNEL.ELF",1,0);root->close(root);if(!rc)break;f=0;}
@@ -250,6 +388,7 @@ static U load_kernel(BS *bs){
  U n=sizeof(fileinfo);if(f->getinfo(f,&fi_guid,&n,fileinfo)||n<24){f->close(f);return 0;}
  U bytes=fileinfo[1];if(bytes<sizeof(EH)||bytes>sizeof(elf)){f->close(f);return 0;}
  U done=0;while(done<bytes){U got=bytes-done;if(f->read(f,&got,elf+done)||!got||got>bytes-done){f->close(f);return 0;}done+=got;}f->close(f);
+#endif
  EH *h=(EH*)elf;if(*(unsigned*)elf!=0x464c457f||h->ident[4]!=2||h->ident[5]!=1||h->ident[6]!=1||h->type!=2||h->machine!=62||h->version!=1||h->ehsize!=sizeof(EH)||h->phentsize!=sizeof(PH)||h->phnum!=1||h->phoff>bytes-sizeof(PH))return 0;
  PH *p=(PH*)(elf+h->phoff);if(p->type!=1||!(p->flags&1)||p->vaddr!=p->paddr||p->paddr!=0x2000000||!p->memsz||p->memsz>0x200000||p->filesz>p->memsz||p->offset>bytes||p->filesz>bytes-p->offset||h->entry<p->vaddr||h->entry-p->vaddr>=p->filesz)return 0;
  U addr=p->paddr,pages=(p->memsz+4095)/4096; S rc=bs->allocpages(2,2,pages,&addr);if(rc){field("ELF AllocatePages status: ",rc);return 0;}
@@ -258,7 +397,7 @@ static U load_kernel(BS *bs){
 }
 S EFIAPI efi_main(P image, ST *st){
  out=st->out; BS *bs=st->bs;
- say(L"asm-llm Extended v1.7.0-step258b-rc2 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
+ say(L"asm-llm Extended v1.9.0 UEFI kernel handoff\r\n[1] Before COM1 initialization\r\n");
  unsigned char lsr=hal_serial_status();
  say(L"COM1 initial LSR: ");hex(lsr);say(L"\r\n");
  if(lsr==0xff){say(L"[FAIL] COM1 absent or inaccessible. Power off VM.\r\n");for(;;)idle();}
@@ -274,11 +413,17 @@ S EFIAPI efi_main(P image, ST *st){
  /* 古い受信データを有限回だけ破棄する。 */
  for(unsigned i=0;i<256;i++){lsr=hal_serial_status();if(lsr==0xff||!(lsr&1))break;(void)hal_serial_read();}
  say(L"[3] Waiting for lowercase a via COM1\r\n");
- msg("v1.7.0-step258b-rc2: send lowercase a to begin\r\n");
+ msg("v1.9.0: send lowercase a to begin\r\n");
  for(;;){lsr=hal_serial_status();if(lsr!=0xff&&(lsr&1)){unsigned char c=hal_serial_read();if(c=='a'&&!(lsr&0x1e))break;}idle();}
  say(L"[4] Received a; loading model\r\n");
  msg("[4] Received a\r\n");
- if(!read_config(bs))goto stop;
+#ifdef BM19_NETBOOT
+ msg("[netboot] v1.9.0 embedded boot bundle\r\n");
+#ifndef BM19_REMOTE_MODEL
+ netboot_connect_storage(bs);
+#endif
+#endif
+ if(!read_config(bs)){msg("[FAIL] CONFIG discovery\r\n");goto stop;}
  unsigned ca,cb,cc,cd;hal_cpuid(0x80000000U,0,&ca,&cb,&cc,&cd);
  if(ca<0x80000008U){msg("[FAIL] Physical address width unavailable\r\n");goto stop;}
  hal_cpuid(0x80000008U,0,&ca,&cb,&cc,&cd);physical_cap=id_cpu_cap(ca&255);if(!physical_cap){msg("[FAIL] Physical address width invalid\r\n");goto stop;}
@@ -321,7 +466,7 @@ S EFIAPI efi_main(P image, ST *st){
    }
    field("[fw-net] final map stage: ",info.nic.stage);
   }
-  info.magic=0x4c4c4d424f4f5431ULL;info.version=8;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
+  info.magic=0x4c4c4d424f4f5431ULL;info.version=9;info.size=sizeof(info);info.map_address=(U)buf;info.map_bytes=size;info.descriptor_bytes=stride;info.descriptor_version=ver;info.map_key=key;
   msg("[5] Final map acquired; calling ExitBootServices\r\n");
   rc=bs->exit_boot(image,key);
   if(!rc)goto exited;

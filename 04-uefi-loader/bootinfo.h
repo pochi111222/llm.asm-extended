@@ -8,4 +8,7 @@ typedef struct {
  BootConfig config;
  struct fw_nic_handoff nic;
  unsigned long long identity_limit, identity_table_pages;
+ /* v9: byte-for-byte selected CONFIG.INI, retained across firmware exit. */
+ unsigned long long config_bytes, config_checksum;
+ unsigned char config_data[4096];
 } BOOTINFO;

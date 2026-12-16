@@ -1,3 +1,23 @@
+# asm-llm OS Extended v1.9.0（ベアメタちゃん）
+
+[llm.asm](https://github.com/alesha-pro/llm.asm) を拡張し、x86-64 UEFIの独立OS上で
+ローカルLLMを動作させる研究開発プロジェクトです。
+
+v1.9.0では、完全ディスクレス起動、設定・モデルの読み取り専用RAMファイル、
+ファームウェア引継ぎ後の独自ネットワーク処理、Gemma3 270M/1Bの稼働中切替を追加しました。
+従来のISO・モデルディスク起動とハイブリッド起動も利用できます。
+
+- [v1.9.0 リリースノート・検証結果](RELEASE_V190.md)
+- [ネットワークブートの設定・運用](scripts/netboot-v190/README.md)
+- [v1.8.0 リリースノート](RELEASE_V180.md)
+
+通常ISOの再生成は UEFI_OUT_DIR=build/v190 bash 04-uefi-loader/build.sh です。
+配布物にモデル重みは含まれません。検証環境はARM64 Windows/WSL2上のx86-64 QEMU/OVMFです。
+ARM64ゲスト、Raspberry Pi GWの実機運用は次の検証課題です。
+
+<details>
+<summary>v1.8.0の開発・検証記録とプロジェクトの背景</summary>
+
 # asm-llm OS Extended
 
 **v1.8.0 FINAL — 2026-12-12 / Bears Education Lab.**
@@ -37,7 +57,7 @@ VMでの実推論は1・2・4コア。128GiBは物理アドレス空間の設計
 
 ## 数値演算の再現性と公式推論環境との互換性
 
-v1.3.0 STEP178bで同一C/NASM実装のLinux・独自OS間46生成位置の全Logitsハッシュ一致を確認しました。v1.8.0のCOMPATはQ8重みをFP32展開した射影演算の参照バックエンドで、公式Hugging Face/PyTorch推論全体の互換実装ではありません。FASTとの差は研究対象です。数値再現性・生成品質・速度・メモリ・電力効率を分けて評価します。詳細な研究記録の履歴は旧タグ `ext-v1.7.0` に保存されています。
+v1.3.0 STEP178bで同一C/NASM実装のLinux・独自OS間46生成位置の全Logitsハッシュ一致を確認しました。v1.8.0のCOMPATはQ8重みをFP32展開した射影演算の参照バックエンドで、公式Hugging Face/PyTorch推論全体の互換実装ではありません。FASTとの差は研究対象です。数値再現性・生成品質・速度・メモリ・電力効率を分けて評価します。詳細な研究開発の記録は旧タグ `ext-v1.7.0` に保存されています。
 
 ## 制約
 
@@ -48,3 +68,5 @@ Gemma 4Bはテキストのみ。モデルロードには連続物理メモリ領
 上流は[llm.asm](https://github.com/alesha-pro/llm.asm)、基準コミット `48feccbfd57cb669440f31ff64958d95bb8b848e`。[LICENSE](LICENSE)の原著作者表示とMIT許諾文を保持します。モデルのライセンスは別途確認してください。
 
 研究開発：[Bears Education Lab.](https://www.bears-education-lab.com/)。研究用ソフトウェアであり生成内容の正確性は保証しません。
+
+</details>

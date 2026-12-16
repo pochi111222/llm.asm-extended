@@ -15,7 +15,7 @@
 
 Gemma uses 262144 logits per generation position. The 46 positions cover 12,058,624 logits by FNV-1a64 hashes; direct bit comparison covers 257 samples per position (including selected logit). Hash equality is not a mathematical proof of full bit equality. Replay is teacher-forced using OS tokens, not independent autoregressive generation. Guard and replay checks passed. No claim of independent algorithm correctness or official model parity.
 
-STEP 179: Qwen3 model FNV `9211CD97A9DF4B7C`; prefill hashes `7DE53DE1D7A94553` and `16B4B963A38ED86E`; 13/16 and 23/775 input/generated tokens; final context 800/2048; 4-core decode 15.39 tok/s (uncontrolled single run). Full historical generated-token list was not directly compared. See `validation/v1.3.0-qwen-step179.txt`.
+STEP 179: Qwen3 model FNV `9211CD97A9DF4B7C`; prefill hashes `7DE53DE1D7A94553` and `16B4B963A38ED86E`; 13/16 and 23/775 input/generated tokens; final context 800/2048; 4-core decode 15.39 tok/s (uncontrolled single run). Full previous generated-token list was not directly compared. See `validation/v1.3.0-qwen-step179.txt`.
 
 Tests were performed on dev178, before release-label-only changes. Full Gemma long-context generation, interactive tokenizer, SMP, physical hardware, and >4 GiB model input remain unverified or unimplemented as applicable.
 

@@ -20,6 +20,7 @@ static unsigned char web_render[16384],web_decoded[4096];
 static int run_model(void *ctx,const struct chat_history *h,const char *text,unsigned limit,inference_sink sink,void *opaque,struct inference_result *result){
  int is_gemma=*(int*)ctx,n;unsigned pos=0,seq=runtime_config.context,count=0;int ok=0,stop=0;
  *result=(struct inference_result){0};
+ if(is_gemma&&!model_ready)return 0;
  if(!sink||!h||!h->count||h->count>CHAT_HISTORY_MAX||!limit||limit>runtime_config.max_tokens)return 0;
  if(is_gemma){
   for(unsigned i=0;i<h->count;i++){const struct chat_message *m=h->msg+i;web_gm[i]=(GTMessage){m->role,(const unsigned char*)text+m->offset,m->length};}

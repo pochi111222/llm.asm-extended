@@ -1,5 +1,7 @@
 /* Generated from STEP183 reference vectors. */
 static GT gt;
+static void *gt_owned_arena;
+static U gt_owned_bytes;
 static uint32_t gt_ids[16385];
 static unsigned char gt_out[65536];
 typedef struct {const unsigned char *in,*dec,*skip; const uint32_t *ids,*bos; unsigned ni,nd,ns,nt,nb,safe;} GTCase;
@@ -399,6 +401,7 @@ static int gt_equal(const void *a,const void *b,U n){const unsigned char*x=a,*y=
 static int gt_boot(const void *model,unsigned vocab){
  U offset=get64(model,64),len=get64(model,offset), bytes=gt_json_arena_bytes(len); if(!bytes)return 0;
  unsigned char *arena=inference_allocate(bytes+128,64);if(!arena)return 0;
+ gt_owned_arena=arena;gt_owned_bytes=bytes+128;
  for(unsigned i=0;i<64;i++)arena[i]=arena[64+bytes+i]=0xa5;
  if(!gt_json_init_arena(&gt,(const unsigned char*)model+offset+8,len,arena+64,bytes))return 0;
  if(vocab==262208&&!gt_4b_text_profile(&gt))return 0;

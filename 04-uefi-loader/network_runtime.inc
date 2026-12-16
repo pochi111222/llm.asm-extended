@@ -8,6 +8,10 @@
 #include "net/lifecycle.h"
 #include "net/tcp_endpoint.h"
 #include "net/http_runtime.h"
+#include "net/http_pull.h"
+static struct http_pull pull;
+static struct net_arp_cache pull_arp;
+static unsigned pull_active,pull_epoch;
 static struct net_lifecycle netlife;
 static struct pci_control netpci;
 static struct net_session netsession;
@@ -103,6 +107,12 @@ static void network_pump(void){
   }
  }
  for(unsigned i=0;i<32;i++){unsigned n=0;int z=netlife.nic.receive(netlife.nic.ctx,rxframe,sizeof rxframe,&n);if(!z)break;if(z<0){net_rx_dropped++;continue;}
+  if(pull_active&&netsession.state==NET_READY&&netsession.epoch==pull_epoch){
+   if(net_arp_accept(&pull_arp,netsession.mac,netsession.address.ip,net_now(),rxframe,n))continue;
+   unsigned reply;if(hp_rx(&pull,rxframe,n,net_now(),txframe,sizeof txframe,&reply)){
+    if(!net_send(reply))return;continue;
+   }
+  }
   if(!net_send(te_receive(&endpoint,&netsession,net_now(),rxframe,n,txframe,sizeof txframe)))return;
  }
  if(!net_send(te_poll(&endpoint,&netsession,net_now(),txframe,sizeof txframe)))return;
@@ -111,6 +121,8 @@ static void network_pump(void){
  if(runtime_config.web&&netsession.state==NET_READY)busy_poll();
  if(netsession.state==NET_READY&&!net_announced){net_announced=1;msg("[net] IPv4 ");for(unsigned i=0;i<4;i++){if(i)put('.');dec(netsession.address.ip[i]);}msg(" port ");dec(runtime_config.port);msg("\r\n");}
 }
+
+#include "network_pull.inc"
 struct net_reply {unsigned slot;struct http_slot *h;unsigned used;int stream,failed;U heartbeat;};
 static int reply_alive(struct net_reply *r){return netlife.active&&http_slot_match(r->h,&endpoint.server.slot[r->slot]);}
 /* Send with stop-and-wait ACK/retry and bounded backpressure. A disconnected
@@ -139,9 +151,14 @@ static void send_error(struct net_reply *r,unsigned status){const char *s=status
 static void handle_http(struct net_reply *r,int parsed,const struct http_request *q){
  if(parsed<0){send_error(r,(unsigned)-parsed);return;}
  const char *req=r->h->request,*path=req+q->target;
+ if(net_arch&&!model_ready&&q->method==1&&web_equal(path,q->target_len,"/v1/models")){
+  static const char none[]="{\"object\":\"list\",\"data\":[]}";
+  (void)send_body(r,200,"application/json",none,sizeof(none)-1);return;
+ }
  if(q->method!=2||!web_equal(path,q->target_len,"/v1/chat/completions")){
   unsigned used;const char *type;unsigned status=web_dispatch(&shared_api,req,q,response_body,sizeof response_body,&used,&type,request_text,sizeof request_text,answer_text,sizeof answer_text);(void)send_body(r,status,type,response_body,used);return;
  }
+ if(net_arch&&!model_ready){send_error(r,503);return;}
  struct chat_history history;unsigned tokens;int stream;
  if(!web_history_request(req+q->body,q->length,&shared_api,request_text,sizeof request_text,&history,&tokens,&stream)){send_error(r,400);return;}
  if(!web_try_lock(&shared_api)){send_error(r,503);return;}
