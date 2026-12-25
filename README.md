@@ -1,3 +1,5 @@
+> **v2.0.0 (2026-12-25): ARM64 / experimental Snapdragon NPU source-only release.** See [release notes](docs/v200/RELEASE_NOTES.md) and [build boundary](docs/v200/BUILD_AND_RUN.md).
+
 # asm-llm OS Extended v1.9.0
 
 A research project for running local language models on an independent x86-64 UEFI bare-metal OS,

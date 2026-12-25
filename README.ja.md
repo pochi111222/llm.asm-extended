@@ -1,3 +1,5 @@
+> **v2.0.0（2026-12-25）: ARM64・Snapdragon NPU実機対応（実験的・ソース公開版）。** [リリースノート](docs/v200/RELEASE_NOTES.md) / [ビルド条件](docs/v200/BUILD_AND_RUN.md)
+
 # asm-llm OS Extended v1.9.0（ベアメタちゃん）
 
 [llm.asm](https://github.com/alesha-pro/llm.asm) を拡張し、x86-64 UEFIの独立OS上で
